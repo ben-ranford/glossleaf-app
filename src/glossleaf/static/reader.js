@@ -99,6 +99,8 @@ function followFocus() {
   const options = { signal: navigation.signal };
   document.addEventListener("focusin", cancel, options);
   document.addEventListener("pointerdown", cancel, options);
+  document.addEventListener("keydown", cancel, { ...options, capture: true });
+  document.addEventListener("wheel", cancel, { ...options, passive: true });
   return (/** @type {HTMLElement} */ target) => {
     if (!navigation.signal.aborted) {
       cancel();

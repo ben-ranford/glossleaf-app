@@ -22,9 +22,9 @@ forward it. Publish it only to a loopback host address, for example
 4. Select **Generate and download EPUB**. Glossleaf applies the previewed selections and validates the result with EPUBCheck. Save the download under a new name.
 
 When you load a book with the keyboard, focus moves to the comparison heading
-when the preview is ready, unless you moved focus during loading. Press
-**Tab** to reach the download button. In Safari on macOS, press **Option+Tab**
-if **Tab** skips buttons.
+when the preview is ready. If you move focus or scroll while it loads, the
+reader keeps your place. Press **Tab** to reach the download button. In Safari
+on macOS, press **Option+Tab** if **Tab** skips buttons.
 
 The reader controls keep the original output settings until you select a
 reading level or translation. Choose **Define** for English definitions, or

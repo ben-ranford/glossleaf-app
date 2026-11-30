@@ -112,7 +112,20 @@ describe("reader page", () => {
     );
   });
 
-  it("leaves focus where the reader navigated during a delayed source preview", async () => {
+  it.each([
+    ["focus moves", () => document.querySelector("summary").focus()],
+    [
+      "the reader presses Page Down",
+      () =>
+        document.activeElement.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }),
+        ),
+    ],
+    [
+      "the reader uses the wheel",
+      () => document.dispatchEvent(new WheelEvent("wheel", { deltaY: 250 })),
+    ],
+  ])("keeps focus during a delayed source preview when %s", async (_, navigate) => {
     let finishPreview;
     const pending = new Promise((resolve) => {
       finishPreview = resolve;
@@ -122,8 +135,8 @@ describe("reader page", () => {
     sample.focus();
     chooseSample();
     await settle();
-    const advancedSummary = document.querySelector("summary");
-    advancedSummary.focus();
+    navigate();
+    const lastFocus = document.activeElement;
 
     finishPreview(
       response({
@@ -135,7 +148,7 @@ describe("reader page", () => {
     );
     await settle();
     expect(document.querySelector("#comparison").hidden).toBe(false);
-    expect(document.activeElement).toBe(advancedSummary);
+    expect(document.activeElement).toBe(lastFocus);
   });
 
   it("focuses a source preview after an explicit retry", async () => {
