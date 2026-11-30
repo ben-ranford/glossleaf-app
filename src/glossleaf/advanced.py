@@ -103,7 +103,10 @@ def build_provider_dispatch(
     local = provider in ("lmstudio", "ollama")
     limits = Limits(
         advanced.request_limit,
-        advanced.cost_limit_nanodollars,
+        _operator_integer(
+            f"{prefix}_BOOK_COST_LIMIT_NANODOLLARS",
+            default=advanced.cost_limit_nanodollars,
+        ),
         advanced.time_limit_seconds,
         _operator_integer(f"{prefix}_OUTPUT_TOKENS", default=512 if local else None),
     )

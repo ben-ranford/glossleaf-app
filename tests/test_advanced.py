@@ -16,6 +16,7 @@ from glossleaf.advanced import (
     resolve_advanced,
     script_validator,
 )
+from glossleaf.book_budget import BudgetExceeded
 from glossleaf.expressions import Expression
 from glossleaf.render import TextSlot, apply_plan, plan_book
 from glossleaf.responses import ResponsesClient, ResponsesReply
@@ -382,6 +383,9 @@ def test_configured_responses_route_dispatches_stateless_messages(
     ):
         monkeypatch.setenv(f"{prefix}_{suffix}", "1")
     monkeypatch.setenv(f"{prefix}_OUTPUT_TOKENS", "120")
+    monkeypatch.setenv(f"{prefix}_INPUT_NANOUSD_PER_TOKEN", "3000")
+    cap = f"{prefix}_BOOK_COST_LIMIT_NANODOLLARS"
+    monkeypatch.delenv(cap, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "operator-key")
     monkeypatch.setenv("GLOSSLEAF_OPENAI_MODEL", "reader-model")
     monkeypatch.setenv("GLOSSLEAF_AZUREOPENAI_API_KEY", "azure-key")
@@ -410,6 +414,11 @@ def test_configured_responses_route_dispatches_stateless_messages(
     monkeypatch.setattr(ResponsesClient, "send", send)
     book = publication("<body><p>An eddy spun in the water.</p></body>")
     plan = plan_book(book, _profile(provider=provider))
+    dispatch, _ = build_provider_dispatch(plan)
+    with pytest.raises(BudgetExceeded, match="estimated cost limit"):
+        dispatch({"excerpt": "An eddy."})
+
+    monkeypatch.setenv(cap, "20000000")
     dispatch, model = build_provider_dispatch(plan)
     assert model == "reader-model"
     assert dispatch({"excerpt": "An eddy."}) == '{"records":[]}'

@@ -10,31 +10,14 @@ import subprocess
 import sys
 import tempfile
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from time import sleep
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+
+from e2e_lmstudio_stub import LMStudioStub
 
 ROOT = Path(__file__).parents[1]
-
-
-class Stub(BaseHTTPRequestHandler):
-    requested_models = False
-
-    def log_message(self, format: str, *args: object) -> None:
-        pass
-
-    def do_GET(self) -> None:
-        if self.path != "/v1/models":
-            self.send_error(404)
-            return
-        type(self).requested_models = True
-        body = json.dumps({"data": [{"id": "stub-model"}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
 
 
 def run(*command: str) -> None:
@@ -121,7 +104,9 @@ def main() -> None:
         # Docker reaches the host through its bridge gateway, not host loopback.
         # This transient test-only listener receives requests only from the local
         # container started below.
-        with ThreadingHTTPServer(("0.0.0.0", 0), Stub) as stub:
+        LMStudioStub.requested_models = False
+        LMStudioStub.requested_chat = False
+        with ThreadingHTTPServer(("0.0.0.0", 0), LMStudioStub) as stub:
             thread = threading.Thread(target=stub.serve_forever, daemon=True)
             thread.start()
             try:
@@ -145,10 +130,46 @@ def main() -> None:
                 url = available_url(container)
                 with urlopen(url + "api/lmstudio/models", timeout=10) as response:
                     models = json.load(response)["models"]
-                if models != ["stub-model"] or not Stub.requested_models:
+                if models != ["stub-model"] or not LMStudioStub.requested_models:
                     raise RuntimeError(
                         "Container could not use the isolated LM Studio stub"
                     )
+                with urlopen(
+                    Request(url + "api/sample", data=b""), timeout=10
+                ) as response:
+                    identifier = json.load(response)["id"]
+                settings = {
+                    "schema_version": 3,
+                    "reading_level": "A1",
+                    "hint_type": "define",
+                    "language": "en",
+                    "advanced": {
+                        "enabled": True,
+                        "provider": "lmstudio",
+                        "model": "stub-model",
+                    },
+                }
+                preview_request = Request(
+                    url + f"api/books/{identifier}/preview",
+                    data=json.dumps(settings).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(preview_request, timeout=20) as response:
+                    revision = json.load(response)["revision"]
+                advanced_request = Request(
+                    url + f"api/books/{identifier}/advanced",
+                    data=json.dumps({"revision": revision}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(advanced_request, timeout=20) as response:
+                    advanced = json.load(response)["advanced"]
+                    if (
+                        advanced["provider_requests"] < 1
+                        or advanced["provider_accepted"] < 1
+                    ):
+                        raise RuntimeError("Container did not dispatch Advanced hints")
+                if not LMStudioStub.requested_chat:
+                    raise RuntimeError("Container did not dispatch the LM Studio stub")
             finally:
                 subprocess.run(["docker", "rm", "--force", container], check=False)
                 stub.shutdown()

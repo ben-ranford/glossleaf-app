@@ -193,7 +193,13 @@ uppercase route ID as `ROUTE`. Prices are integer nano-US dollars.
 - `GLOSSLEAF_ROUTE_OUTPUT_TOKENS`
 
 For example, OpenAI requires `GLOSSLEAF_OPENAI_OUTPUT_TOKENS` and its matching
-price variables. The local routes have a default output limit of 512 tokens.
+price variables. The default book budget is 1,000,000 nano-US dollars
+(US$0.001). Set `GLOSSLEAF_ROUTE_BOOK_COST_LIMIT_NANODOLLARS` to set a
+different per-book cap for that route. Choose a cap that covers your
+configured model's estimated request cost. The operator cap takes precedence
+over the cap in a reader profile.
+
+The local routes have a default output limit of 512 tokens.
 Use `GLOSSLEAF_LMSTUDIO_OUTPUT_TOKENS` or `GLOSSLEAF_OLLAMA_OUTPUT_TOKENS` to
 change it. In Docker, see the [host network setup](docs/web.md#lm-studio-from-docker)
 and use port 11434 for Ollama.

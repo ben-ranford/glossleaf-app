@@ -13,8 +13,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import TextIO
+
+from e2e_lmstudio_stub import LMStudioStub
 
 ROOT = Path(__file__).parents[1]
 
@@ -49,7 +52,7 @@ def invoke_browser(url: str, fixture: Path, downloads: Path, engine: str) -> Non
         ],
         check=True,
     )
-    for name in ("sample-above.epub", "uploaded-beside.epub"):
+    for name in ("sample-above.epub", "sample-advanced.epub", "uploaded-beside.epub"):
         output = downloads / name
         if not output.is_file() or not output.read_bytes().startswith(b"PK"):
             raise RuntimeError(f"Browser did not download a valid EPUB: {name}")
@@ -127,24 +130,44 @@ def main() -> None:
         )
         epubcheck(folder_output / fixture.name)
 
-        with subprocess.Popen(
-            [web, "--port", "0"], stdout=subprocess.PIPE, text=True
-        ) as server:
-            try:
-                assert server.stdout is not None
-                lines: queue.Queue[str] = queue.Queue(maxsize=1)
-                threading.Thread(target=read_line, args=(server.stdout, lines)).start()
+        LMStudioStub.requested_models = False
+        LMStudioStub.requested_chat = False
+        with ThreadingHTTPServer(("127.0.0.1", 0), LMStudioStub) as stub:
+            threading.Thread(target=stub.serve_forever, daemon=True).start()
+            server_environment = os.environ | {
+                "GLOSSLEAF_LMSTUDIO_BASE_URL": f"http://127.0.0.1:{stub.server_port}/v1",
+                "GLOSSLEAF_LMSTUDIO_MODEL": "stub-model",
+            }
+            with subprocess.Popen(
+                [web, "--port", "0"],
+                stdout=subprocess.PIPE,
+                text=True,
+                env=server_environment,
+            ) as server:
                 try:
-                    url = lines.get(timeout=30).strip().removeprefix("Open ")
-                except queue.Empty as error:
-                    raise RuntimeError("Installed web server did not start") from error
-                invoke_browser(url, fixture, root / "downloads", args.engine)
-            finally:
-                if os.name == "nt":
-                    server.terminate()
-                else:
-                    server.send_signal(signal.SIGINT)
-                server.wait(timeout=30)
+                    assert server.stdout is not None
+                    lines: queue.Queue[str] = queue.Queue(maxsize=1)
+                    threading.Thread(
+                        target=read_line, args=(server.stdout, lines)
+                    ).start()
+                    try:
+                        url = lines.get(timeout=30).strip().removeprefix("Open ")
+                    except queue.Empty as error:
+                        raise RuntimeError(
+                            "Installed web server did not start"
+                        ) from error
+                    invoke_browser(url, fixture, root / "downloads", args.engine)
+                    if not LMStudioStub.requested_chat:
+                        raise RuntimeError(
+                            "Browser E2E did not dispatch the LM Studio stub"
+                        )
+                finally:
+                    if os.name == "nt":
+                        server.terminate()
+                    else:
+                        server.send_signal(signal.SIGINT)
+                    server.wait(timeout=30)
+                    stub.shutdown()
 
 
 if __name__ == "__main__":

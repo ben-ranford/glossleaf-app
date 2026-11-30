@@ -68,6 +68,22 @@ try {
     "the target-language preference must not require an Advanced route",
   );
 
+  await page.locator("#advanced-provider").selectOption("lmstudio");
+  await page
+    .locator("#advanced-model option[value='stub-model']")
+    .waitFor({ state: "attached" });
+  await page.locator("#hint-type").selectOption("define");
+  await waitForPreview();
+  await page.locator("#advanced-enabled").check();
+  await waitForPreview();
+  await expectVisible(page, "#advanced-preview");
+  await page.locator("#advanced-preview").click();
+  await page.waitForFunction(() =>
+    document.querySelector("#status")?.textContent?.includes("Advanced preview ready."),
+  );
+  await page.locator("#after").getByText("water current").first().waitFor();
+  await download("sample-advanced.epub");
+
   await page.setViewportSize({ width: 390, height: 844 });
   const source = await page.locator(".reader-source").boundingBox();
   const settings = await page.locator(".reader-settings").boundingBox();
@@ -77,6 +93,8 @@ try {
   );
 
   await page.locator("#book").setInputFiles(fixture);
+  await waitForPreview();
+  await page.locator("#advanced-enabled").uncheck();
   await waitForPreview();
   await page.locator("#placement").selectOption("beside");
   await waitForPreview();
