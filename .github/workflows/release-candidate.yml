@@ -137,7 +137,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t archives < <(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) -print)
+          shopt -s nullglob
+          archives=(dist/glossleaf-*.tar.gz dist/glossleaf-*.zip)
           test "${#archives[@]}" = 1
           mkdir -p 'smoke input'
           archive_path="smoke input/$(basename "${archives[0]}")"
