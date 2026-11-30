@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from copy import copy
 from dataclasses import replace
@@ -46,7 +48,9 @@ class ValidationError(ValueError):
         self.outcome = outcome
 
 
-def _validate(path: Path) -> None:
+def _validate(path: Path, *, timeout: float = 120) -> None:
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("EPUBCheck timeout must be a positive finite number.")
     command = validator_command()
     if command is None:
         raise ValidationError(
@@ -54,7 +58,7 @@ def _validate(path: Path) -> None:
         )
     try:
         result = subprocess.run(
-            [*command, str(path)], capture_output=True, timeout=120, check=False
+            [*command, str(path)], capture_output=True, timeout=timeout, check=False
         )
     except FileNotFoundError as exc:
         raise ValidationError(
@@ -62,7 +66,7 @@ def _validate(path: Path) -> None:
         ) from exc
     except subprocess.TimeoutExpired as exc:
         raise ValidationError(
-            "EPUBCheck timed out after 120 seconds.", "timeout"
+            f"EPUBCheck timed out after {timeout:g} seconds.", "timeout"
         ) from exc
     if result.returncode:
         # Validator diagnostics can quote the source. Never include them in job logs.
@@ -72,8 +76,19 @@ def _validate(path: Path) -> None:
         )
 
 
-def publish(book: Book, output: Path, overwrite: bool) -> bool:
+def publish(
+    book: Book,
+    output: Path,
+    overwrite: bool,
+    *,
+    validation_timeout: float | None = None,
+) -> bool:
     """Publish only a validated file. Return whether directory sync succeeded."""
+    if validation_timeout is not None and (
+        not math.isfinite(validation_timeout) or validation_timeout <= 0
+    ):
+        raise ValueError("EPUBCheck timeout must be a positive finite number.")
+    validation_started = time.monotonic() if validation_timeout is not None else None
     with NamedTemporaryFile(
         prefix=".glossleaf-", suffix=".epub", dir=output.parent, delete=False
     ) as temporary:
@@ -85,7 +100,18 @@ def publish(book: Book, output: Path, overwrite: bool) -> bool:
                     archive.writestr(copy(entry.info), entry.data)
             stream.flush()
             os.fsync(stream.fileno())
-        _validate(staged)
+        # Keep the positional call for existing callers and test patch points.
+        if validation_timeout is None:
+            _validate(staged)
+        else:
+            assert validation_started is not None
+            remaining = validation_timeout - (time.monotonic() - validation_started)
+            if remaining <= 0:
+                raise ValidationError(
+                    f"EPUBCheck timed out after {validation_timeout:g} seconds.",
+                    "timeout",
+                )
+            _validate(staged, timeout=remaining)
         if overwrite:
             os.replace(staged, output)
         else:

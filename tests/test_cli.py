@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from hashlib import sha256
@@ -128,6 +129,57 @@ def test_publish_race(
     assert cli.main(command(source, output)) == 1
     assert output.read_bytes() == b"winner"
     assert not list(tmp_path.glob(".glossleaf-*"))
+
+
+def test_publish_passes_an_explicit_validation_timeout(
+    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "timed.epub"
+    observed: list[float] = []
+    clock = iter([100.0, 101.5])
+
+    def validate(_: Path, *, timeout: float = 120) -> None:
+        observed.append(timeout)
+
+    monkeypatch.setattr(cli, "_validate", validate)
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    assert cli.publish(
+        Book.read(source), output, overwrite=False, validation_timeout=8.5
+    )
+    assert observed == [7.0]
+
+
+def test_publish_rejects_a_validation_budget_exhausted_while_staging(
+    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = iter([100.0, 102.0])
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(
+        cli, "_validate", lambda _: pytest.fail("validation must not start")
+    )
+
+    with pytest.raises(cli.ValidationError, match="timed out after 1 seconds") as error:
+        cli.publish(
+            Book.read(source),
+            tmp_path / "timed.epub",
+            overwrite=False,
+            validation_timeout=1,
+        )
+
+    assert error.value.outcome == "timeout"
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan")])
+def test_publish_rejects_invalid_validation_timeout(
+    source: Path, tmp_path: Path, timeout: float
+) -> None:
+    with pytest.raises(ValueError, match="positive finite"):
+        cli.publish(
+            Book.read(source),
+            tmp_path / "timed.epub",
+            overwrite=False,
+            validation_timeout=timeout,
+        )
 
 
 def test_sync_failures(
