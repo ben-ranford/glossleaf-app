@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "glossleaf"
+version = "0.2.0"
+description = "Offline vocabulary hints for DRM-free EPUB files"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+authors = [{ name = "Glossleaf contributors" }]
+license = "MIT"
+dependencies = [
+  "lxml==6.1.3",
+  "wordfreq==3.1.1",
+]
+
+[project.scripts]
+glossleaf = "glossleaf.cli:main"
+glossleaf-web = "glossleaf.web:main"
+glossleaf-desktop = "glossleaf.desktop:main"
+
+[dependency-groups]
+dev = [
+  "black==26.10.1",
+  "coverage[toml]==7.17.5",
+  "mypy==2.4.1",
+  "pip-audit==2.10.1",
+  "pytest==9.2.0",
+  "ruff==0.17.6",
+  "types-lxml==2026.2.16",
+]
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/glossleaf"]
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests", "scripts"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["glossleaf"]
+
+[tool.coverage.report]
+fail_under = 98
+show_missing = true
+skip_covered = false
+
+[tool.hatch.build.targets.wheel.force-include]
+"THIRD_PARTY_NOTICES.md" = "glossleaf/THIRD_PARTY_NOTICES.md"
+"LICENSE" = "glossleaf/LICENSE"

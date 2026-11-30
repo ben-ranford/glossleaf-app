@@ -1,0 +1,555 @@
+"""Command-line entry point and validated publication of annotated EPUBs."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from copy import copy
+from dataclasses import replace
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zipfile import ZipFile
+
+from glossleaf import __version__
+from glossleaf.advanced import AdvancedResult, build_provider_dispatch, resolve_advanced
+from glossleaf.archive import Book
+from glossleaf.lmstudio import list_models
+from glossleaf.render import AnnotationPlan, apply_plan, plan_book
+from glossleaf.runtime import validator_command
+from glossleaf.selection import AdvancedSettings, Profile, load_profile
+
+
+def _destination(source: Path, output: Path, overwrite: bool) -> None:
+    if output.suffix.lower() != ".epub":
+        raise ValueError("Output must have an .epub extension.")
+    if source.resolve() == output.resolve() or (
+        output.exists() and source.samefile(output)
+    ):
+        raise ValueError("Input and output refer to the same file.")
+    if source.is_dir() and output.resolve().is_relative_to(source.resolve()):
+        raise ValueError("Choose an output path outside the source EPUB bundle.")
+    if output.is_symlink():
+        raise ValueError("Choose an output path that is not a symbolic link.")
+    if output.exists() and not overwrite:
+        raise ValueError(
+            "Output already exists. Choose another name or use --overwrite."
+        )
+
+
+class ValidationError(ValueError):
+    def __init__(self, message: str, outcome: str) -> None:
+        super().__init__(message)
+        self.outcome = outcome
+
+
+def _validate(path: Path) -> None:
+    command = validator_command()
+    if command is None:
+        raise ValidationError(
+            "Install EPUBCheck and put epubcheck on PATH.", "unavailable"
+        )
+    try:
+        result = subprocess.run(
+            [*command, str(path)], capture_output=True, timeout=120, check=False
+        )
+    except FileNotFoundError as exc:
+        raise ValidationError(
+            "Install EPUBCheck and put epubcheck on PATH.", "unavailable"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValidationError(
+            "EPUBCheck timed out after 120 seconds.", "timeout"
+        ) from exc
+    if result.returncode:
+        # Validator diagnostics can quote the source. Never include them in job logs.
+        raise ValidationError(
+            f"EPUBCheck rejected the generated file (exit {result.returncode}).",
+            "rejected",
+        )
+
+
+def publish(book: Book, output: Path, overwrite: bool) -> bool:
+    """Publish only a validated file. Return whether directory sync succeeded."""
+    with NamedTemporaryFile(
+        prefix=".glossleaf-", suffix=".epub", dir=output.parent, delete=False
+    ) as temporary:
+        staged = Path(temporary.name)
+    try:
+        with staged.open("wb") as stream:
+            with ZipFile(stream, "w") as archive:
+                for entry in book.entries.values():
+                    archive.writestr(copy(entry.info), entry.data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _validate(staged)
+        if overwrite:
+            os.replace(staged, output)
+        else:
+            # Atomically create the destination. Another job may have won the race.
+            os.link(staged, output)
+    finally:
+        staged.unlink(missing_ok=True)
+    try:
+        directory = os.open(output.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except OSError:
+        # The output is already visible. Report its durability separately.
+        return False
+    return True
+
+
+def _advanced_dispatch(
+    profile: Profile,
+) -> tuple[Callable[[dict[str, object]], str], str]:
+    """Build the sole opted-in, budgeted provider route for this conversion."""
+    return build_provider_dispatch(AnnotationPlan("", profile, ()))
+
+
+def _resolve_advanced(book: Book, plan: AnnotationPlan) -> AdvancedResult:
+    """Resolve an eligible plan only after a caller selected Advanced mode."""
+    dispatch, model = _advanced_dispatch(plan.profile)
+    return resolve_advanced(book, plan, dispatch=dispatch, model=model)
+
+
+def _choose_model(preferred: str | None, interactive: bool) -> str:
+    if preferred and not interactive:
+        return preferred
+    models = list_models()
+    if not models:
+        raise ValueError("LM Studio has no chat models. Load a model and try again.")
+    print("Available LM Studio models:", file=sys.stderr)
+    for number, model in enumerate(models, 1):
+        print(f"  {number}. {model}", file=sys.stderr)
+    if not interactive:
+        raise ValueError("Select an LM Studio model with --model MODEL_ID.")
+    default = preferred if preferred in models else None
+    prompt = f" [{default}]" if default else ""
+    print(
+        f"Choose a model by number or ID{prompt}: ", file=sys.stderr, end="", flush=True
+    )
+    try:
+        line = sys.stdin.readline()
+    except KeyboardInterrupt:
+        line = ""
+    if not line:
+        raise ValueError("Model selection cancelled.")
+    choice = line.strip()
+    if not choice and default:
+        return default
+    if choice in models:
+        return choice
+    for number, model in enumerate(models, 1):
+        if choice == str(number):
+            return model
+    raise ValueError("Choose a model from the list.")
+
+
+def _show_models(as_json: bool) -> int:
+    try:
+        models = list_models()
+    except (ValueError, OSError) as exc:
+        if as_json:
+            print(json.dumps({"error": str(exc)}))
+        else:
+            print(exc, file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps({"models": models}, ensure_ascii=False))
+    elif models:
+        print("\n".join(models))
+    else:
+        print("LM Studio has no chat models.")
+    return 0
+
+
+def _profile_from_args(args: argparse.Namespace) -> Profile:
+    """Load and apply command-line reader settings without reading a book."""
+    profile = load_profile(args.profile) if args.profile else Profile()
+    if args.level or args.hint_type or args.language:
+        profile = replace(
+            profile,
+            schema_version=max(2, profile.schema_version),
+            reading_level=args.level or profile.reading_level or "A1",
+            hint_type=args.hint_type or profile.hint_type,
+            language=args.language or profile.language,
+        )
+    if args.density or args.placement:
+        profile = replace(
+            profile,
+            density=args.density or profile.density,
+            placement=args.placement or profile.placement,
+        )
+    if (
+        args.advanced
+        or args.advanced_provider
+        or args.colloquialisms
+        or args.model is not None
+    ):
+        advanced = profile.advanced or AdvancedSettings()
+        provider = args.advanced_provider or advanced.provider
+        model = (
+            args.model
+            if args.model is not None
+            else (advanced.model if provider == advanced.provider else None)
+        )
+        profile = replace(
+            profile,
+            schema_version=3,
+            reading_level=profile.reading_level or "A1",
+            advanced=replace(
+                advanced,
+                enabled=args.advanced
+                or advanced.enabled
+                or args.advanced_provider == "lmstudio",
+                provider=provider,
+                model=model,
+                colloquialisms=args.colloquialisms or advanced.colloquialisms,
+            ),
+        )
+    return profile
+
+
+def _select_local_model(
+    profile: Profile, args: argparse.Namespace
+) -> tuple[Profile, str | None]:
+    """Choose one local model before processing one book or a folder."""
+    local = profile.advanced
+    if (
+        local is None
+        or not local.enabled
+        or local.provider != "lmstudio"
+        or args.dry_run
+    ):
+        return profile, None
+    selected = args.model or _choose_model(
+        local.model or os.environ.get("GLOSSLEAF_LMSTUDIO_MODEL"),
+        interactive=sys.stdin.isatty() and not args.json,
+    )
+    return replace(profile, advanced=replace(local, model=selected)), selected
+
+
+def _new_report() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "engine_version": __version__,
+        "data_version": None,
+        "output": None,
+        "hints": 0,
+        "validator": "not-run",
+    }
+
+
+def _annotate(
+    source: Path,
+    output: Path,
+    args: argparse.Namespace,
+    profile: Profile,
+    model: str | None,
+    *,
+    check_destination: bool = True,
+) -> dict[str, object]:
+    """Run one independent annotation while retaining shared command settings."""
+    report = _new_report()
+    if model is not None:
+        report["model"] = model
+    try:
+        if check_destination:
+            _destination(source, output, args.overwrite)
+        book = Book.read(source)
+        plan = plan_book(book, profile)
+        count = len(plan.candidates)
+        report.update(
+            source_revision=plan.revision,
+            profile_version=profile.schema_version,
+            data_version=plan.data_version,
+        )
+        report.update(
+            hints=count,
+            placement=profile.placement,
+            language=profile.effective_language,
+        )
+        if profile.schema_version >= 2:
+            report.update(
+                hint_type=profile.hint_type,
+                target_language=profile.language,
+                reading_level=profile.reading_level,
+                density=profile.density,
+            )
+        if profile.advanced is not None:
+            report.update(
+                advanced=profile.advanced.enabled,
+                advanced_provider=profile.advanced.provider,
+                colloquialisms=profile.advanced.colloquialisms,
+            )
+        if args.dry_run:
+            report["status"] = "dry-run"
+        else:
+            if (
+                profile.advanced is not None
+                and profile.advanced.enabled
+                and (count or profile.advanced.colloquialisms)
+            ):
+                advanced_result = _resolve_advanced(book, plan)
+                plan = advanced_result.plan
+                count = len(plan.candidates)
+                report.update(
+                    hints=count,
+                    provider_requests=advanced_result.provider_requests,
+                    provider_accepted=advanced_result.provider_accepted,
+                    local_fallbacks=advanced_result.fallbacks,
+                    cache_hits=advanced_result.cache_hits,
+                    discoveries=advanced_result.discoveries,
+                    skipped=advanced_result.skipped_count,
+                    omission_reasons=advanced_result.omission_reason_counts,
+                )
+            if count:
+                apply_plan(book, plan)
+                synced = publish(book, output, args.overwrite)
+                report.update(
+                    status="completed",
+                    output=str(output),
+                    validator="passed",
+                    directory_synced=synced,
+                )
+            else:
+                report["status"] = "no-hints"
+    except (ValueError, OSError) as exc:
+        report.update(status="failed", error=str(exc))
+        if isinstance(exc, ValidationError):
+            report["validator"] = exc.outcome
+    return report
+
+
+def _is_epub_bundle(path: Path) -> bool:
+    return (
+        path.suffix.lower() == ".epub" and (path / "META-INF/container.xml").is_file()
+    )
+
+
+def _folder_books(folder: Path) -> tuple[Path, ...]:
+    """List immediate zipped and expanded publications in stable order."""
+    return tuple(
+        sorted(
+            (
+                path
+                for path in folder.iterdir()
+                if path.suffix.lower() == ".epub"
+                and not path.is_symlink()
+                and (path.is_file() or _is_epub_bundle(path))
+            ),
+            key=lambda path: (path.name.casefold(), path.name),
+        )
+    )
+
+
+def _folder_report(
+    input_folder: Path, output_folder: Path, reports: list[dict[str, object]]
+) -> dict[str, object]:
+    """Summarise independent book reports without retaining book content."""
+    completed = sum(
+        report["status"] in {"completed", "dry-run", "no-hints"} for report in reports
+    )
+    skipped = sum(report["status"] == "skipped" for report in reports)
+    failed = sum(report["status"] == "failed" for report in reports)
+    return {
+        "schema_version": 1,
+        "engine_version": __version__,
+        "input_folder": str(input_folder),
+        "output_folder": str(output_folder),
+        "status": "failed" if failed else ("no-books" if not reports else "completed"),
+        "books": reports,
+        "completed": completed,
+        "skipped": skipped,
+        "failed": failed,
+    }
+
+
+def _annotate_folder(args: argparse.Namespace) -> tuple[dict[str, object], int]:
+    """Annotate every direct EPUB and continue after an individual failure."""
+    assert args.folder is not None
+    input_folder = args.folder
+    output_folder = args.output
+    reports: list[dict[str, object]] = []
+    try:
+        if not input_folder.is_dir() or input_folder.is_symlink():
+            raise ValueError("Choose a real input folder.")
+        if (
+            output_folder.exists()
+            and output_folder.is_dir()
+            and input_folder.samefile(output_folder)
+        ) or input_folder.resolve() == output_folder.resolve():
+            raise ValueError("Choose an output folder different from the input folder.")
+        if output_folder.is_symlink() or (
+            output_folder.exists() and not output_folder.is_dir()
+        ):
+            raise ValueError("Choose a real output folder.")
+        if _is_epub_bundle(input_folder):
+            raise ValueError("Pass this EPUB bundle as a single book without --folder.")
+        sources = _folder_books(input_folder)
+        destination = output_folder.resolve()
+        if any(
+            source.is_dir() and destination.is_relative_to(source.resolve())
+            for source in sources
+        ):
+            raise ValueError("Choose an output folder outside the source EPUB bundles.")
+        if not args.dry_run:
+            output_folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        profile = _profile_from_args(args)
+        model: str | None = None
+        selected_model = False
+        for source in sources:
+            output = output_folder / source.name
+            output_exists = output.exists() or output.is_symlink()
+            if output_exists and (output.is_symlink() or not output.is_file()):
+                reports.append(
+                    {
+                        "input": str(source),
+                        "output": str(output),
+                        "status": "failed",
+                        "hints": 0,
+                        "validator": "not-run",
+                        "error": "Output path must be a regular file.",
+                    }
+                )
+                if not args.json:
+                    print(f"{source.name}: failed", file=sys.stderr)
+                    print("Output path must be a regular file.", file=sys.stderr)
+                continue
+            if output_exists and not args.overwrite:
+                reports.append(
+                    {
+                        "input": str(source),
+                        "output": str(output),
+                        "status": "skipped",
+                        "hints": 0,
+                        "validator": "not-run",
+                    }
+                )
+                if not args.json:
+                    print(f"{source.name}: skipped")
+                continue
+            if not selected_model:
+                profile, model = _select_local_model(profile, args)
+                selected_model = True
+            report = _annotate(source, output, args, profile, model)
+            reports.append({"input": str(source), **report})
+            if not args.json:
+                print(f"{source.name}: {report['status']}")
+                if report["status"] == "failed":
+                    print(report["error"], file=sys.stderr)
+        result = _folder_report(input_folder, output_folder, reports)
+        return result, int(result["failed"] != 0)
+    except (ValueError, OSError) as exc:
+        result = _folder_report(input_folder, output_folder, reports)
+        failed = sum(report["status"] == "failed" for report in reports)
+        result.update(status="failed", failed=failed + 1, error=str(exc))
+        return result, 1
+
+
+def _print_report(report: dict[str, object], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False))
+    elif report["status"] == "failed":
+        print(report["error"], file=sys.stderr)
+    else:
+        unit = "hint" if report["hints"] == 1 else "hints"
+        print(f"{report['status']}: {report['hints']} {unit}")
+        if report["output"]:
+            print(report["output"])
+
+
+def _print_folder_report(report: dict[str, object], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False))
+        return
+    if report["status"] == "failed" and not report["books"]:
+        print(report["error"], file=sys.stderr)
+        return
+    if report["status"] == "failed" and "error" in report:
+        print(report["error"], file=sys.stderr)
+    if report["status"] == "no-books":
+        print("No EPUB files found.")
+        return
+    print(
+        f"{report['completed']} completed, {report['skipped']} skipped, "
+        f"{report['failed']} failed"
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="glossleaf")
+    parser.add_argument("--version", action="version", version=__version__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    models = commands.add_parser(
+        "models", help="List the chat models available in LM Studio."
+    )
+    models.add_argument("--json", action="store_true")
+    annotate = commands.add_parser(
+        "annotate", help="Add vocabulary hints to a copy of an English EPUB."
+    )
+    annotate.add_argument("input", type=Path, nargs="?")
+    annotate.add_argument(
+        "--folder", type=Path, help="Annotate direct EPUBs in a folder."
+    )
+    annotate.add_argument("--output", type=Path, required=True)
+    annotate.add_argument("--profile", type=Path)
+    annotate.add_argument(
+        "--level",
+        choices=("A1", "A2", "B1", "B2", "C1", "C2"),
+        help="English reading level",
+    )
+    annotate.add_argument(
+        "--hint-type",
+        choices=("define", "translate"),
+        help="English definition or target-language equivalent",
+    )
+    annotate.add_argument("--language", help="Target language tag for translations")
+    annotate.add_argument("--density", choices=("sparse", "standard", "dense"))
+    annotate.add_argument("--placement", choices=("above", "beside"))
+    annotate.add_argument(
+        "--advanced", action="store_true", help="Opt in to configured Advanced hints."
+    )
+    annotate.add_argument(
+        "--advanced-provider", choices=("openrouter", "foundry", "lmstudio")
+    )
+    annotate.add_argument(
+        "--colloquialisms", action="store_true", help="Also find eligible idioms."
+    )
+    annotate.add_argument("--model", help="LM Studio model ID to use for this book.")
+    annotate.add_argument("--dry-run", action="store_true")
+    annotate.add_argument("--overwrite", action="store_true")
+    annotate.add_argument(
+        "--json", action="store_true", help="Print a versioned JSON report."
+    )
+    args = parser.parse_args(argv)
+    if args.command == "models":
+        return _show_models(args.json)
+
+    if (args.input is None) == (args.folder is None):
+        parser.error("provide exactly one EPUB input or --folder INPUT_FOLDER")
+    if args.folder is not None:
+        folder_report, result = _annotate_folder(args)
+        _print_folder_report(folder_report, args.json)
+        return result
+
+    assert args.input is not None
+    report = _new_report()
+    try:
+        _destination(args.input, args.output, args.overwrite)
+        profile, model = _select_local_model(_profile_from_args(args), args)
+        report = _annotate(
+            args.input, args.output, args, profile, model, check_destination=False
+        )
+    except (ValueError, OSError) as exc:
+        report.update(status="failed", error=str(exc))
+        if isinstance(exc, ValidationError):
+            report["validator"] = exc.outcome
+    _print_report(report, args.json)
+    return int(report["status"] == "failed")

@@ -1,0 +1,7 @@
+[
+  {"lemma":"draw_a_blank","forms":["drew a blank","draw a blank","draws a blank"],"context_any":["answer","name","remember","question"],"english_hint":"could not remember","part_of_speech":"idiom","sense":"cannot_remember","status":"published","advanced_only":true,"provenance":"Original Glossleaf wording, estimated difficulty data version 1"},
+  {"lemma":"at_a_loss","forms":["at a loss"],"context_any":["answer","explain","words","what"],"english_hint":"not knowing what to do","part_of_speech":"idiom","sense":"uncertain","status":"published","advanced_only":true,"provenance":"Original Glossleaf wording, estimated difficulty data version 1"},
+  {"lemma":"set_off","forms":["set off"],"context_any":["journey","walk","road","trip"],"english_hint":"begin a journey","part_of_speech":"verb phrase","sense":"begin_a_journey","status":"published","advanced_only":true,"provenance":"Original Glossleaf wording, estimated difficulty data version 1"},
+  {"lemma":"henceforth","forms":["henceforth"],"context_any":["rule","agreement","now","will"],"english_hint":"from now on","part_of_speech":"adverb","sense":"from_now_on","status":"published","advanced_only":true,"provenance":"Original Glossleaf wording, estimated difficulty data version 1"},
+  {"lemma":"blank","forms":["blank"],"context_any":["answer","name","remember","question"],"english_hint":"having no answer","part_of_speech":"adjective","sense":"no_answer","status":"published","advanced_only":true,"provenance":"Original Glossleaf wording, estimated difficulty data version 1"}
+]

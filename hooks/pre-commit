@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+git diff --cached --check
+snapshot_dir=$(mktemp -d)
+cleanup() {
+  rm -rf "$snapshot_dir"
+}
+trap cleanup EXIT HUP INT TERM
+
+git checkout-index --all --prefix="$snapshot_dir/"
+if [ ! -f "$snapshot_dir/Makefile" ]; then
+  printf '%s\n' 'Missing Makefile in staged snapshot.' >&2
+  exit 1
+fi
+(
+  cd "$snapshot_dir"
+  unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+  make ci
+)

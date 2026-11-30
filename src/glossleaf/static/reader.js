@@ -1,0 +1,645 @@
+import { describeError, revisionMatches, settingsFrom } from "./app.js";
+
+/** @typedef {{text: string, hint?: string}} PreviewPart */
+/** @typedef {{before: string, after: PreviewPart[], count: number, revision: string, message?: string, advanced?: {omission_reasons?: Record<string, number>}}} Preview */
+/** @typedef {{tag: string, autonym: string, direction: "ltr" | "rtl", offline: boolean}} Locale */
+/** @typedef {{id: string, label: string}} Provider */
+/** @typedef {() => Promise<void>} Retry */
+/** @typedef {{book: string | null, preview: Preview | null, revision: string | null, retry: Retry | null, busy: boolean, locales: Locale[], providers: Provider[], advancedResolved: boolean, activeProvider: string, lmstudioRequest: number, lmstudioRefreshPending: boolean}} ReaderState */
+
+/** @type {ReaderState} */
+const state = {
+  book: null,
+  preview: null,
+  revision: null,
+  retry: null,
+  busy: false,
+  locales: [],
+  providers: [],
+  advancedResolved: false,
+  activeProvider: "",
+  lmstudioRequest: 0,
+  lmstudioRefreshPending: false,
+};
+
+/**
+ * @param {string} id
+ * @returns {HTMLElement}
+ */
+const $ = (id) => {
+  const element = document.getElementById(id);
+  if (element === null) {
+    throw new Error(`Missing reader element: ${id}`);
+  }
+  return element;
+};
+
+/**
+ * @param {string} id
+ * @returns {HTMLInputElement}
+ */
+function input(id) {
+  const element = $(id);
+  if (!(element instanceof HTMLInputElement)) {
+    throw new Error(`Expected a text input: ${id}`);
+  }
+  return element;
+}
+
+/**
+ * @param {string} id
+ * @returns {HTMLSelectElement}
+ */
+function select(id) {
+  const element = $(id);
+  if (!(element instanceof HTMLSelectElement)) {
+    throw new Error(`Expected a select control: ${id}`);
+  }
+  return element;
+}
+
+/** @param {unknown} error */
+function errorMessage(error) {
+  return error instanceof Error
+    ? error.message
+    : "The conversion could not finish. Try again.";
+}
+
+/** @param {Preview} preview */
+function omissionSummary(preview) {
+  const reasons = preview.advanced?.omission_reasons;
+  if (!reasons || typeof reasons !== "object") {
+    return "";
+  }
+  const entries = Object.entries(reasons).filter(
+    ([, count]) => Number.isInteger(count) && count > 0,
+  );
+  const labels = /** @type {Record<string, string>} */ ({
+    provider_skipped: "The provider skipped hints",
+    unavailable_or_invalid: "Missing or invalid hints",
+    selection_limit: "Selection limit omitted hints",
+  });
+  return entries.length
+    ? ` ${entries
+        .map(([reason, count]) => `${labels[reason] ?? "Hints omitted"}: ${count}.`)
+        .join(" ")}`
+    : "";
+}
+
+/** @param {string} text @param {boolean} [failure] */
+function message(text, failure = false) {
+  $("status").textContent = text;
+  $("status").dataset.state = failure ? "failure" : "ready";
+  $("retry").hidden = !failure || state.retry === null;
+}
+
+/** @param {boolean} busy */
+function setBusy(busy) {
+  state.busy = busy;
+  const controls =
+    /** @type {(HTMLButtonElement | HTMLInputElement | HTMLSelectElement)[]} */ (
+      Array.from(document.querySelectorAll("button, input, select"))
+    );
+  for (const control of controls) {
+    control.disabled = busy;
+  }
+  if (!busy) {
+    updateLanguageControl();
+    updateAdvancedControls();
+    if (state.lmstudioRefreshPending) {
+      state.lmstudioRefreshPending = false;
+      void refreshLMStudioPreview();
+    }
+  }
+}
+
+/**
+ * @param {string} url
+ * @param {RequestInit} options
+ * @returns {Promise<Response>}
+ */
+async function request(url, options) {
+  const response = await fetch(url, options);
+  if (response.ok) {
+    return response;
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  throw new Error(describeError(body));
+}
+
+function resetBook() {
+  state.book = null;
+  state.preview = null;
+  state.revision = null;
+  $("comparison").hidden = true;
+  $("export").hidden = true;
+  updateAdvancedControls();
+}
+
+/** @returns {Locale | undefined} */
+function selectedLocale() {
+  return state.locales.find((locale) => locale.tag === select("language").value);
+}
+
+function updateLanguageControl() {
+  const translating = select("hint-type").value === "translate";
+  select("language").disabled = !translating;
+  const locale = selectedLocale();
+  $("language-help").textContent = translating
+    ? locale?.offline
+      ? "Available locally."
+      : "Requires configured Advanced mode."
+    : "Kept for Translate. Define uses English.";
+}
+
+function updateAdvancedControls() {
+  const available = state.providers.length > 0;
+  const settings = /** @type {HTMLFieldSetElement} */ ($("advanced-settings"));
+  settings.disabled = !available;
+  const enabled = input("advanced-enabled").checked;
+  select("advanced-provider").disabled = !enabled;
+  const local = select("advanced-provider").value === "lmstudio";
+  $("advanced-model-field").hidden = !local;
+  select("advanced-model").disabled = !enabled || !local;
+  input("colloquialisms").disabled = !enabled;
+  const modelReady = !local || select("advanced-model").value !== "";
+  $("advanced-preview").hidden = !(
+    available &&
+    enabled &&
+    modelReady &&
+    state.book &&
+    state.revision &&
+    state.preview
+  );
+}
+
+function advancedHelp() {
+  if (state.providers.length === 0) {
+    return "No Advanced route is configured on this computer.";
+  }
+  if (select("advanced-provider").value === "lmstudio") {
+    return "LM Studio runs on this computer. Requests start only when you choose Use Advanced hints.";
+  }
+  return "Credentials stay on this computer. Advanced requests start only when you choose Use Advanced hints.";
+}
+
+/** @param {Provider[]} providers */
+function showProviders(providers) {
+  state.providers = providers;
+  const provider = select("advanced-provider");
+  const selected = provider.value;
+  provider.replaceChildren();
+  for (const route of providers) {
+    const option = document.createElement("option");
+    option.value = route.id;
+    option.textContent = route.label;
+    provider.append(option);
+  }
+  provider.value = providers.some((route) => route.id === selected)
+    ? selected
+    : (providers[0]?.id ?? "");
+  state.activeProvider = provider.value;
+  $("advanced-help").textContent = advancedHelp();
+  updateAdvancedControls();
+  if (provider.value === "lmstudio") {
+    void loadLMStudioModels().then((loaded) => {
+      if (loaded) {
+        void refreshLMStudioPreview();
+      }
+    });
+  }
+}
+
+/** @param {string[]} models */
+function showLMStudioModels(models) {
+  const model = select("advanced-model");
+  const selected = model.value;
+  model.replaceChildren();
+  for (const identifier of models) {
+    const option = document.createElement("option");
+    option.value = identifier;
+    option.textContent = identifier;
+    model.append(option);
+  }
+  model.value = models.includes(selected) ? selected : (models[0] ?? "");
+  $("advanced-model-help").textContent = models.length
+    ? "Models available from local LM Studio."
+    : "No local text-generation models are available. Start LM Studio and load a model.";
+  $("advanced-model-retry").hidden = models.length > 0;
+}
+
+async function loadLMStudioModels() {
+  if (select("advanced-provider").value !== "lmstudio") {
+    return false;
+  }
+  const requestId = state.lmstudioRequest + 1;
+  state.lmstudioRequest = requestId;
+  $("advanced-model-retry").hidden = true;
+  $("advanced-model-help").textContent = "Checking local LM Studio models.";
+  try {
+    const response = await request("/api/lmstudio/models", { method: "GET" });
+    const result = await response.json();
+    if (
+      !result ||
+      !Array.isArray(result.models) ||
+      !(
+        /** @type {unknown[]} */ (result.models).every(
+          (model) => typeof model === "string",
+        )
+      )
+    ) {
+      throw new Error("Local LM Studio models could not be read.");
+    }
+    if (
+      requestId === state.lmstudioRequest &&
+      select("advanced-provider").value === "lmstudio"
+    ) {
+      showLMStudioModels(/** @type {string[]} */ (result.models));
+      return true;
+    }
+  } catch (error) {
+    if (
+      requestId === state.lmstudioRequest &&
+      select("advanced-provider").value === "lmstudio"
+    ) {
+      showLMStudioModels([]);
+      $("advanced-model-help").textContent = errorMessage(error);
+      $("advanced-model-retry").hidden = false;
+    }
+  }
+  return false;
+}
+
+async function loadProviders() {
+  try {
+    const response = await request("/api/providers", { method: "GET" });
+    const result = await response.json();
+    if (!result || !Array.isArray(result.providers)) {
+      throw new Error("The configured Advanced routes could not be read.");
+    }
+    showProviders(result.providers);
+  } catch (error) {
+    $("advanced-help").textContent = errorMessage(error);
+  }
+}
+
+/** @param {Locale[]} locales */
+function showLocales(locales) {
+  state.locales = locales;
+  const language = select("language");
+  const selected = language.value;
+  language.replaceChildren();
+  for (const locale of locales) {
+    const option = document.createElement("option");
+    option.value = locale.tag;
+    option.textContent = `${locale.autonym} (${locale.tag})`;
+    language.append(option);
+  }
+  language.value = locales.some((locale) => locale.tag === selected) ? selected : "en";
+  updateLanguageControl();
+}
+
+async function loadLocales() {
+  try {
+    const response = await request("/api/locales", { method: "GET" });
+    const result = await response.json();
+    if (!result || !Array.isArray(result.locales)) {
+      throw new Error("The local language catalogue could not be read.");
+    }
+    showLocales(result.locales);
+  } catch (error) {
+    $("language-help").textContent = errorMessage(error);
+  }
+}
+
+async function releaseBook() {
+  if (!state.book) {
+    return;
+  }
+  const id = state.book;
+  resetBook();
+  try {
+    await request(`/api/books/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch {
+    // Expiry removes an already missing or unreachable temporary job.
+  }
+}
+
+/** @param {Preview} preview */
+function showPreview(preview) {
+  if (preview.count === 0) {
+    $("comparison").hidden = true;
+    $("export").hidden = true;
+    updateAdvancedControls();
+    return;
+  }
+  $("before").textContent = preview.before;
+  const after = $("after");
+  const locale =
+    select("hint-type").value === "define"
+      ? { tag: "en", direction: "ltr" }
+      : selectedLocale();
+  after.replaceChildren();
+  for (const part of preview.after) {
+    if (part.hint && select("placement").value === "above") {
+      const ruby = document.createElement("ruby");
+      ruby.append(part.text);
+      const annotation = document.createElement("rt");
+      annotation.textContent = part.hint;
+      annotation.lang = locale?.tag ?? "en";
+      annotation.dir = locale?.direction ?? "ltr";
+      ruby.append(annotation);
+      after.append(ruby);
+    } else if (part.hint) {
+      const span = document.createElement("span");
+      span.className = "glossleaf-hint";
+      span.textContent = ` (${part.hint})`;
+      span.lang = locale?.tag ?? "en";
+      span.dir = locale?.direction ?? "ltr";
+      after.append(part.text, span);
+    } else {
+      after.append(part.text);
+    }
+  }
+  $("hint-count").textContent =
+    `${preview.count} hint${preview.count === 1 ? "" : "s"}`;
+  $("comparison").hidden = false;
+  $("export").hidden = input("advanced-enabled").checked && !state.advancedResolved;
+  updateAdvancedControls();
+}
+
+async function preview() {
+  if (!state.book) {
+    message("Choose an EPUB or start the sample.", true);
+    return;
+  }
+  if (
+    input("advanced-enabled").checked &&
+    select("advanced-provider").value === "lmstudio" &&
+    select("advanced-model").value === ""
+  ) {
+    invalidatePreview();
+    message("Waiting for a local LM Studio model.");
+    return;
+  }
+  state.preview = null;
+  state.revision = null;
+  state.advancedResolved = false;
+  $("export").hidden = true;
+  message("Preparing your local preview.");
+  try {
+    const profile = settingsFrom(
+      new Map([
+        ["density", select("density").value],
+        ["placement", select("placement").value],
+        ["reading-level", select("reading-level").value],
+        ["hint-type", select("hint-type").value],
+        ["language", select("language").value],
+        ["advanced-enabled", String(input("advanced-enabled").checked)],
+        ["advanced-provider", select("advanced-provider").value],
+        ["advanced-model", select("advanced-model").value],
+        ["colloquialisms", String(input("colloquialisms").checked)],
+        ["known-words", input("known-words").value],
+      ]),
+    );
+    const response = await request(
+      `/api/books/${encodeURIComponent(state.book)}/preview`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(profile),
+      },
+    );
+    const result = /** @type {Preview} */ (await response.json());
+    state.preview = result;
+    state.revision = result.revision;
+    state.retry = preview;
+    showPreview(result);
+    message(
+      result.count === 0
+        ? (result.message ?? "No words qualified for hints.")
+        : `Preview ready. ${result.count} hint${result.count === 1 ? "" : "s"} selected.`,
+    );
+  } catch (error) {
+    state.retry = preview;
+    message(errorMessage(error), true);
+  }
+}
+
+function invalidatePreview() {
+  state.preview = null;
+  state.revision = null;
+  state.advancedResolved = false;
+  $("comparison").hidden = true;
+  $("export").hidden = true;
+  updateAdvancedControls();
+}
+
+async function refreshLMStudioPreview() {
+  if (
+    !state.book ||
+    !input("advanced-enabled").checked ||
+    select("advanced-provider").value !== "lmstudio" ||
+    select("advanced-model").value === ""
+  ) {
+    return;
+  }
+  if (state.busy) {
+    state.lmstudioRefreshPending = true;
+    return;
+  }
+  setBusy(true);
+  await preview();
+  setBusy(false);
+}
+
+async function advancedPreview() {
+  if (
+    state.busy ||
+    !state.book ||
+    !input("advanced-enabled").checked ||
+    !revisionMatches(state.preview?.revision, state.revision)
+  ) {
+    message("Refresh a consenting preview before using Advanced hints.", true);
+    return;
+  }
+  setBusy(true);
+  message("Requesting Advanced hints from the configured route.");
+  try {
+    const response = await request(
+      `/api/books/${encodeURIComponent(state.book)}/advanced`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ revision: state.revision }),
+      },
+    );
+    const result = /** @type {Preview} */ (await response.json());
+    state.preview = result;
+    state.revision = result.revision;
+    state.advancedResolved = true;
+    state.retry = advancedPreview;
+    showPreview(result);
+    const outcome =
+      result.count === 0
+        ? (result.message ?? "No Advanced hints qualified.")
+        : `Advanced preview ready. ${result.count} hint${result.count === 1 ? "" : "s"} selected.`;
+    message(`${outcome}${omissionSummary(result)}`);
+  } catch (error) {
+    state.retry = advancedPreview;
+    message(errorMessage(error), true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** @param {File | undefined} file */
+async function selectBook(file) {
+  if (!file || state.busy) {
+    return;
+  }
+  setBusy(true);
+  await releaseBook();
+  message("Checking your EPUB locally.");
+  try {
+    const response = await request("/api/books", {
+      method: "POST",
+      body: file,
+      headers: { "content-type": "application/epub+zip" },
+    });
+    state.book = /** @type {{id: string}} */ (await response.json()).id;
+    $("book-name").textContent = file.name;
+    await preview();
+  } catch (error) {
+    state.retry = () => selectBook(file);
+    message(errorMessage(error), true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function sample() {
+  if (state.busy) {
+    return;
+  }
+  setBusy(true);
+  await releaseBook();
+  message("Preparing the sample locally.");
+  try {
+    const response = await request("/api/sample", { method: "POST" });
+    state.book = /** @type {{id: string}} */ (await response.json()).id;
+    $("book-name").textContent = "Glossleaf sample";
+    await preview();
+  } catch (error) {
+    state.retry = sample;
+    message(errorMessage(error), true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function exportBook() {
+  if (
+    state.busy ||
+    !state.book ||
+    !revisionMatches(state.preview?.revision, state.revision)
+  ) {
+    message("Refresh the preview before export.", true);
+    return;
+  }
+  setBusy(true);
+  message("Creating and validating your annotated EPUB.");
+  try {
+    const response = await request(
+      `/api/books/${encodeURIComponent(state.book)}/export`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ revision: state.revision }),
+      },
+    );
+    const download = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = download;
+    link.download = "annotated.epub";
+    link.click();
+    URL.revokeObjectURL(download);
+    message("Your validated EPUB is ready to download.");
+  } catch (error) {
+    state.retry = exportBook;
+    message(errorMessage(error), true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+const bookInput = input("book");
+const dropZone = /** @type {HTMLElement} */ ($("drop-zone"));
+
+bookInput.addEventListener("change", () => void selectBook(bookInput.files?.[0]));
+$("sample").addEventListener("click", sample);
+$("settings").addEventListener("change", async () => {
+  if (
+    select("reading-level").value === "" &&
+    (select("hint-type").value !== "define" ||
+      select("language").value !== "en" ||
+      input("advanced-enabled").checked)
+  ) {
+    select("reading-level").value = "A1";
+  }
+  updateLanguageControl();
+  updateAdvancedControls();
+  $("advanced-help").textContent = advancedHelp();
+  const selectedProvider = select("advanced-provider").value;
+  const providerChanged = state.activeProvider !== selectedProvider;
+  if (providerChanged) {
+    state.activeProvider = selectedProvider;
+    state.lmstudioRequest += 1;
+  }
+  setBusy(true);
+  if (providerChanged && selectedProvider === "lmstudio") {
+    await loadLMStudioModels();
+  }
+  if (state.activeProvider !== selectedProvider) {
+    return;
+  }
+  await preview();
+  setBusy(false);
+});
+void loadLocales();
+void loadProviders();
+$("advanced-preview").addEventListener("click", advancedPreview);
+$("advanced-model-retry").addEventListener("click", async () => {
+  if (state.busy) {
+    return;
+  }
+  setBusy(true);
+  const loaded = await loadLMStudioModels();
+  if (loaded && state.book && select("advanced-model").value !== "") {
+    await preview();
+  }
+  setBusy(false);
+});
+$("export").addEventListener("click", exportBook);
+$("retry").addEventListener("click", () => {
+  if (!state.busy) {
+    void state.retry?.();
+  }
+});
+dropZone.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  dropZone.dataset.dragging = "true";
+});
+dropZone.addEventListener("dragleave", () => {
+  delete dropZone.dataset.dragging;
+});
+dropZone.addEventListener("drop", (event) => {
+  event.preventDefault();
+  delete dropZone.dataset.dragging;
+  void selectBook(event.dataTransfer?.files[0]);
+});

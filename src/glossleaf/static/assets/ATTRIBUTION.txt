@@ -1,0 +1,4 @@
+Glossleaf reader interface assets
+
+IBM Plex Sans and IBM Plex Mono are bundled under the SIL Open Font License 1.1.
+See `OFL-IBM-Plex-Sans.txt` and `OFL-IBM-Plex-Mono.txt` in this directory.

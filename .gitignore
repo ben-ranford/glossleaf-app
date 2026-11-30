@@ -1,0 +1,12 @@
+.venv/
+.coverage
+coverage.xml
+dist/
+build/
+*.egg-info/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+coverage/

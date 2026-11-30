@@ -1,0 +1,7 @@
+schema_version = 2
+reading_level = "A2"
+hint_type = "translate"
+language = "es"
+placement = "above"
+density = "sparse"
+known_words = []

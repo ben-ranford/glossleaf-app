@@ -1,0 +1,185 @@
+# Glossleaf
+
+Glossleaf adds short definitions or translations to a copy of a DRM-free English EPUB. Hints appear above the word by default. Choose beside placement to put the gloss in parentheses. The default dictionary runs offline. For model-generated hints, choose LM Studio on this computer or configure OpenRouter or Foundry.
+
+## Install
+
+### Homebrew
+
+Install the command-line tool with Homebrew:
+
+```sh
+brew install ben-ranford/tap/glossleaf
+```
+
+Homebrew also installs Java and EPUBCheck. Confirm the installation with
+`glossleaf --version`, then run `glossleaf annotate --help`.
+
+### Portable desktop archives
+
+The [GitHub releases](https://github.com/ben-ranford/glossleaf-app/releases)
+include self-contained archives for Apple Silicon macOS, Intel macOS, Windows
+x64, Linux x64, and Linux ARM64. Download the archive for your operating
+system, extract it, and start the local browser application:
+
+```sh
+# macOS and Linux
+./glossleaf-*/browser/glossleaf-browser
+```
+
+On Windows, open `glossleaf-*/browser/glossleaf-browser.exe`. The browser
+application opens a loopback-only local interface. Each archive also includes
+the `cli/glossleaf` command (`cli/glossleaf.exe` on Windows) and its required
+runtime resources. Do not separate `browser`, `cli`, and `resources`.
+
+Linux archives are built and tested on Ubuntu 22.04, which has glibc 2.35.
+Use them on Ubuntu 22.04 or another Linux system with glibc 2.35 or later.
+The initial portable archives are unsigned and are not notarized. macOS and
+Windows can show a security prompt. Do not bypass operating-system security
+checks. Verify the release checksum and use a signed release when one is
+available, or contact the release maintainer if the prompt blocks launch.
+
+### Container image
+
+The Alpine-based image is available for Linux AMD64 and ARM64 at
+`ghcr.io/ben-ranford/glossleaf`. This starts the browser interface on a
+loopback-only host port and keeps books in the current directory:
+
+```sh
+docker run --rm -p 127.0.0.1:8765:8765 \
+  ghcr.io/ben-ranford/glossleaf:latest
+```
+
+Open `http://127.0.0.1:8765`. To annotate a mounted EPUB without starting the
+browser interface, use the same image:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/ben-ranford/glossleaf:latest \
+  glossleaf annotate /data/book.epub --output /data/book.annotated.epub
+```
+
+### From source
+
+Use Python 3.11 and put the `epubcheck` executable on your PATH. Check it with `epubcheck --version`. Install Glossleaf from a checkout with `uv tool install --python 3.11 .`. For a new Ubuntu installation, see [Install on Ubuntu](docs/ubuntu.md).
+
+## Use the local web interface
+
+Run `glossleaf-web` and open the address it prints. Choose **Try the sample** or select a DRM-free English EPUB. Pick the density and hint placement, then compare the passage. Generate the annotated copy to download it after EPUBCheck passes. Keep the original book for future conversions.
+
+The preview uses the same word selections as the download. Line breaks and spacing depend on your reading software. See [running the web interface](docs/web.md) for local network access and temporary file limits.
+
+For model-generated hints, enable **Advanced hints** and choose a provider. Selecting **LM Studio** lists the available models. Choose a model and click **Use Advanced hints** to send eligible passages to it.
+
+## Annotate a book
+
+```sh
+glossleaf annotate book.epub --output book.annotated.epub --profile profiles/reader.toml
+```
+
+Leave out `--profile` for sparse, above-word hints. Use `profiles/reader-beside.toml` for inline hints. Set `density` and `known_words` in a copy of either profile. Use `profiles/reader-level-a1.toml` as a schema 2 example. It adds a `reading_level` from A1 to C2 while keeping level, density and placement separate. Levelled profiles use the CEFR-J A1–B2 and Octanove C1–C2 word lists, plus Glossleaf’s context-specific words and phrases. A B1 profile considers B2, C1 and C2 vocabulary. See [vocabulary data](docs/data.md).
+
+Choose **Define** for a plain-English explanation or **Translate** for a short equivalent in another language. For example, this command adds Spanish hints to words and expressions above an A2 reading level.
+
+```sh
+glossleaf annotate book.epub --output book.es.epub --level A2 --hint-type translate --language es
+```
+
+Save these choices in a profile like [reader-spanish.toml](profiles/reader-spanish.toml). Define keeps the saved target language for your next translation. Use `--density` to change the hint count and `--placement beside` to put hints after words. Simplified Chinese has an extended offline dictionary. Other languages have local hints for the original vocabulary and can use an explicitly selected provider for additional graded words. The CLI skips unavailable translations.
+
+## Annotate a folder
+
+Give `--folder` the directory containing the source EPUBs. Use a separate
+output directory. This example adds Simplified Chinese hints to a folder of
+English books for a B1 reader.
+
+```sh
+glossleaf annotate --folder "$HOME/Books" --output "$HOME/Books annotated" \
+  --level B1 --hint-type translate --language zh-Hans
+```
+
+Glossleaf processes EPUBs directly inside the source directory. It accepts
+zipped files and expanded `.epub` book directories, including Finder bundles.
+Each annotated copy is a regular EPUB file with the source book’s name. It skips existing copies on a rerun. Pass
+`--overwrite` to replace them, for example after changing the hint language.
+Use `--dry-run --json` to preview the batch without writing books. If a book
+fails, Glossleaf reports the filename, continues with the others, and exits
+with a nonzero status.
+
+Add `--advanced-provider lmstudio` to choose one model for the whole folder.
+Each book gets its own request budget. For an unattended run, pass a model ID
+from `glossleaf models` with `--model`.
+
+## Advanced contextual hints
+
+### LM Studio
+
+Start the local server in LM Studio and make a chat model available. Run this
+command to choose a model and annotate a book at reading level B1.
+
+```sh
+glossleaf annotate book.epub --output book.annotated.epub --level B1 --advanced-provider lmstudio
+```
+
+The terminal lists the model IDs reported by the server. Enter a number or an
+ID. To see the list at any time, run `glossleaf models`. For scripts, use
+`glossleaf models --json` and pass the chosen ID with `--model`.
+
+To use LM Studio regularly, save a reader profile and pass it with `--profile`.
+
+```toml
+schema_version = 3
+reading_level = "B1"
+
+[advanced]
+enabled = true
+provider = "lmstudio"
+```
+
+An optional `model` in that section sets the default choice. If omitted,
+Glossleaf uses `GLOSSLEAF_LMSTUDIO_MODEL` as the default. In the terminal,
+press Enter to accept an available default. A batch run needs an explicit or
+default model. A dry run stays offline.
+
+Glossleaf connects to `http://127.0.0.1:1234/v1`. Set
+`GLOSSLEAF_LMSTUDIO_BASE_URL` if the server uses a different loopback address
+or port. If server authentication is enabled, set `LM_API_TOKEN`. Use
+`GLOSSLEAF_LMSTUDIO_OUTPUT_TOKENS` to change the 512-token limit per reply.
+
+### OpenRouter and Foundry
+
+Enable the provider with `--advanced` or set `enabled = true` in the
+profile’s `[advanced]` section. For OpenRouter, set `OPENROUTER_API_KEY`,
+`GLOSSLEAF_OPENROUTER_MODEL`, `GLOSSLEAF_OPENROUTER_PROVIDER`, and the four
+bounds named
+`GLOSSLEAF_OPENROUTER_{INPUT_NANOUSD_PER_TOKEN,OUTPUT_NANOUSD_PER_TOKEN,NANOUSD_PER_REQUEST,OUTPUT_TOKENS}`.
+For Foundry, set `AZURE_OPENAI_ENDPOINT`, one of `AZURE_OPENAI_API_KEY` or
+`AZURE_OPENAI_ACCESS_TOKEN`, `GLOSSLEAF_AZURE_DEPLOYMENT`, and the matching
+`GLOSSLEAF_FOUNDRY_*` bounds. Prices are integer nano-US dollars.
+
+The profile limits requests, time, estimated cost, and source excerpt size for
+each book. Use `colloquialisms = true` only when you want provider discovery of
+eligible expressions. Glossleaf validates every reply, rejects hints in the wrong
+writing system, and omits invalid hints rather than substituting another language.
+It sends neither a full book nor EPUB paths to the provider.
+
+Use `--dry-run --json` to inspect the count without writing a book. A JSON report distinguishes `completed`, `dry-run`, `no-hints`, and `failed`. A failed command exits with status 1. If no words qualify, Glossleaf reports zero hints and leaves the destination alone.
+
+Choose a separate output path. An existing file requires `--overwrite`. Glossleaf stages the copy beside the destination and publishes it after EPUBCheck passes. Open the annotated copy in your reader or transfer it yourself.
+
+## Supported input
+
+Glossleaf reads English, reflowable EPUB 2 and EPUB 3 books with an XHTML reading order. It writes annotated EPUB 2 books as EPUB 3 so readers can display ruby above the words. It preserves the original book, its reading order and embedded fonts, including fonts that use standard EPUB font obfuscation.
+
+Fixed-layout books, scripted chapters and books with encrypted content are unsupported. Chapters may use a bare HTML doctype. External DTD declarations and custom XML entities are unsupported. Glossleaf skips headings, navigation, links, notes and existing ruby. It refuses a book that it has already annotated.
+
+## Contribute
+
+Install Python 3.11, uv, Java and EPUBCheck. From the repository root run:
+
+```sh
+uv sync --frozen
+scripts/install-hooks.sh
+make ci
+```
+
+The local hooks check the staged files. CI repeats the suite on Linux and macOS. Tests enforce a 98% minimum for lines and branches per package. Include a regression test with behavior changes.

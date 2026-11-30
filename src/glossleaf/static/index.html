@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Glossleaf</title>
+    <link rel="stylesheet" href="/static/reader.css" />
+  </head>
+  <body>
+    <div class="reader-shell">
+      <header class="popup-shell">
+        <div class="popup-brand">
+          <h1>Glossleaf</h1>
+        </div>
+      </header>
+      <main class="reader">
+        <section class="popup-intro">
+          <h2>Add vocabulary hints</h2>
+          <p>
+            Books are processed on the computer running Glossleaf. Choose a DRM-free
+            EPUB, set your hints, then download a new copy.
+          </p>
+        </section>
+        <section class="popup-intent reader-source" aria-labelledby="book-heading">
+          <h2 id="book-heading" class="popup-section-label">Book</h2>
+          <label id="drop-zone" class="drop popup-field" for="book">
+            <strong>Choose or drop an EPUB</strong>
+            <span class="popup-help"
+              >Browse a DRM-free file. It is held only for this conversion.</span
+            >
+            <input id="book" type="file" accept="application/epub+zip,.epub" />
+          </label>
+          <p id="book-name" class="popup-status">No book chosen</p>
+          <button id="sample" class="popup-button" type="button">
+            Try the Glossleaf sample
+          </button>
+        </section>
+        <form id="settings" class="popup-intent reader-settings">
+          <fieldset>
+            <legend class="popup-section-label">Hints</legend>
+            <label class="popup-field"
+              >Density
+              <select id="density" name="density">
+                <option value="sparse">Sparse</option>
+                <option value="standard">Standard</option>
+                <option value="dense">Dense</option>
+              </select>
+            </label>
+            <label class="popup-field"
+              >Reading level
+              <select id="reading-level" name="reading-level">
+                <option value="">Default</option>
+                <option value="A1">A1</option>
+                <option value="A2">A2</option>
+                <option value="B1">B1</option>
+                <option value="B2">B2</option>
+                <option value="C1">C1</option>
+                <option value="C2">C2</option>
+              </select>
+            </label>
+            <label class="popup-field"
+              >Hint type
+              <select id="hint-type" name="hint-type">
+                <option value="define">Define in English</option>
+                <option value="translate">Translate</option>
+              </select>
+            </label>
+            <label class="popup-field"
+              >Target language
+              <select id="language" name="language" aria-describedby="language-help">
+                <option value="en">English</option>
+              </select>
+              <small id="language-help">Loading local language choices.</small>
+            </label>
+            <label class="popup-field"
+              >Display style
+              <select id="placement" name="placement">
+                <option value="above">Above the word</option>
+                <option value="beside">Beside the word</option>
+              </select>
+            </label>
+            <label class="popup-field"
+              >Words you know
+              <input
+                id="known-words"
+                name="known-words"
+                type="text"
+                autocomplete="off"
+                placeholder="for example, eddy, luminous"
+              />
+              <small>Separate words with commas.</small>
+            </label>
+          </fieldset>
+          <fieldset id="advanced-settings" disabled>
+            <legend class="popup-section-label">Advanced hints</legend>
+            <label class="popup-field">
+              <input id="advanced-enabled" name="advanced-enabled" type="checkbox" />
+              I agree to send eligible passages to the selected configured route.
+            </label>
+            <label class="popup-field"
+              >Configured route
+              <select id="advanced-provider" name="advanced-provider">
+                <option value="">No configured route</option>
+              </select>
+            </label>
+            <label id="advanced-model-field" class="popup-field" hidden
+              >LM Studio model
+              <select id="advanced-model" name="advanced-model">
+                <option value="">Checking local models</option>
+              </select>
+              <small id="advanced-model-help"></small>
+              <button id="advanced-model-retry" type="button" hidden>
+                Retry local models
+              </button>
+            </label>
+            <label class="popup-field">
+              <input id="colloquialisms" name="colloquialisms" type="checkbox" />
+              Also discover eligible colloquial expressions.
+            </label>
+            <small id="advanced-help"
+              >Checking configured Advanced routes on this computer.</small
+            >
+          </fieldset>
+          <p class="popup-help">
+            Hints are baked into the EPUB. This preview shows the selection and
+            formatting, then your reader controls its final display.
+          </p>
+        </form>
+        <section
+          id="comparison"
+          class="popup-intent reader-comparison"
+          hidden
+          aria-labelledby="comparison-heading"
+        >
+          <div class="section-title">
+            <h2 id="comparison-heading" class="popup-section-label">Compare</h2>
+            <span id="hint-count"></span>
+          </div>
+          <article>
+            <h3>Original</h3>
+            <p id="before"></p>
+          </article>
+          <article class="annotated">
+            <h3>With hints</h3>
+            <p id="after"></p>
+          </article>
+        </section>
+        <section class="popup-intent reader-export">
+          <button id="advanced-preview" class="popup-button" type="button" hidden>
+            Use Advanced hints
+          </button>
+          <button
+            id="export"
+            class="popup-button popup-button--primary"
+            type="button"
+            hidden
+          >
+            Generate and download EPUB
+          </button>
+          <button id="retry" class="popup-button" type="button" hidden>
+            Try again
+          </button>
+          <p id="status" class="popup-status" role="status" aria-live="polite">
+            Choose a book or start the sample.
+          </p>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/static/reader.js"></script>
+  </body>
+</html>

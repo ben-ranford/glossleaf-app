@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+hook_directory=$(dirname "$0")
+exec "$hook_directory/pre-commit"
