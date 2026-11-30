@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import import_module
 from ipaddress import IPv4Address
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from socketserver import TCPServer
 from tempfile import NamedTemporaryFile
 from typing import Any, cast
 
@@ -287,6 +288,11 @@ class ChaptarrServer(ThreadingHTTPServer):
         self.conversions = threading.Lock()
         self._connections = threading.BoundedSemaphore(self.max_connections)
         super().__init__((bind, port), ChaptarrRequest)
+
+    def server_bind(self) -> None:
+        """Bind without reverse DNS, which can block offline startup."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.socket.getsockname()
 
     def process_request(
         self,

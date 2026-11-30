@@ -1,3 +1,4 @@
+import socket
 from pathlib import Path
 
 import pytest
@@ -133,3 +134,19 @@ def test_bind_failure_is_reported_before_startup(
     captured = capsys.readouterr()
     assert "test address unavailable" in captured.err
     assert not captured.out
+
+
+def test_listener_bind_never_uses_reverse_dns(
+    configured_receiver: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> str:
+        raise AssertionError("reverse DNS must not run during listener bind")
+
+    monkeypatch.setattr(socket, "getfqdn", forbidden)
+    server = chaptarr.ChaptarrServer(
+        "127.0.0.1", 0, chaptarr.settings_from_environment()
+    )
+    try:
+        assert server.server_port > 0
+    finally:
+        server.server_close()
