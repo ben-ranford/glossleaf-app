@@ -158,6 +158,9 @@ jobs:
             missing=()
             for asset in "${assets[@]}"; do
               name="$(basename "$asset")"
+              if [ "$name" = release-manifest.json ]; then
+                continue
+              fi
               if grep -Fxq "$name" <<< "$existing_names"; then
                 gh release download "$tag" --pattern "$name" --dir existing
                 test "$(sha256sum "$asset" | cut -d' ' -f1)" = "$(sha256sum "existing/$name" | cut -d' ' -f1)"
