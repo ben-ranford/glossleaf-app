@@ -114,6 +114,20 @@ def test_oci_descriptor_writer_requires_the_runnable_child_digests(
                         "digest": "sha256:" + "c" * 64,
                         "platform": {"os": "linux", "architecture": "arm64"},
                     },
+                    {
+                        "digest": "sha256:" + "d" * 64,
+                        "platform": {"os": "unknown", "architecture": "unknown"},
+                        "annotations": {
+                            "vnd.docker.reference.digest": "sha256:" + "b" * 64
+                        },
+                    },
+                    {
+                        "digest": "sha256:" + "e" * 64,
+                        "platform": {"os": "unknown", "architecture": "unknown"},
+                        "annotations": {
+                            "vnd.docker.reference.digest": "sha256:" + "c" * 64
+                        },
+                    },
                 ]
             }
         )

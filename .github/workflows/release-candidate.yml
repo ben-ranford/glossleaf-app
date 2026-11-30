@@ -210,12 +210,14 @@ jobs:
             --label org.opencontainers.image.revision="$SOURCE_SHA" \
             --label org.opencontainers.image.version="$VERSION" \
             --provenance=mode=max --sbom=true .
-          digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${image}:${tag}")"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          index_digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${image}:${tag}")"
+          [[ "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker buildx imagetools inspect --raw "${image}:${tag}" > image.json
-          jq -e 'has("config") and has("layers") and (has("manifests") | not)' image.json >/dev/null
-          printf '%s\n' "${image}@${digest}" > image.txt
-          printf 'digest=%s\nimage=%s\n' "$digest" "$image" >> "$GITHUB_OUTPUT"
+          digest="$(jq -r --arg arch "$SUFFIX" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' image.json)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -e --arg digest "$digest" '[.manifests[] | select(.platform.os == "unknown" and .platform.architecture == "unknown") | .annotations["vnd.docker.reference.digest"] == $digest] | length > 0 and all' image.json >/dev/null
+          jq -n --arg image "$image" --arg index "$index_digest" --arg digest "$digest" --arg platform "$PLATFORM" '{image: $image, index_digest: $index, platform_digest: $digest, platform: $platform}' > image.json.tmp && mv image.json.tmp image.txt
+          printf 'index_digest=%s\ndigest=%s\nimage=%s\n' "$index_digest" "$digest" "$image" >> "$GITHUB_OUTPUT"
       - name: Smoke staged image
         shell: bash
         run: packaging/docker/smoke.sh "${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}"
@@ -297,11 +299,13 @@ jobs:
           source_archives=(candidate/python/*.tar.gz)
           test "${#wheels[@]}" = 1
           test "${#source_archives[@]}" = 1
-          image_name="$(cut -d@ -f1 candidate/image-amd64/image.txt)"
-          amd64="$(cut -d@ -f2 candidate/image-amd64/image.txt)"
-          arm64="$(cut -d@ -f2 candidate/image-arm64/image.txt)"
+          image_name="$(jq -r .image candidate/image-amd64/image.txt)"
+          amd64_index="$(jq -r .index_digest candidate/image-amd64/image.txt)"
+          arm64_index="$(jq -r .index_digest candidate/image-arm64/image.txt)"
+          amd64="$(jq -r .platform_digest candidate/image-amd64/image.txt)"
+          arm64="$(jq -r .platform_digest candidate/image-arm64/image.txt)"
           candidate_tag="candidate-${SOURCE_SHA}-${GITHUB_RUN_ID}"
-          docker buildx imagetools create -t "${image_name}:${candidate_tag}" "${image_name}@${amd64}" "${image_name}@${arm64}"
+          docker buildx imagetools create -t "${image_name}:${candidate_tag}" "${image_name}@${amd64_index}" "${image_name}@${arm64_index}"
           candidate_index="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${image_name}:${candidate_tag}")"
           docker buildx imagetools inspect --raw "${image_name}:${candidate_tag}" > candidate/oci-index.json
           python packaging/release/oci_descriptors.py --index candidate/oci-index.json --image "$image_name" --index-digest "$candidate_index" --amd64 "$amd64" --arm64 "$arm64" --output candidate/oci-descriptors.json

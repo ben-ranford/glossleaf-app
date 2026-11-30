@@ -37,6 +37,18 @@ def main() -> None:
         raise SystemExit(
             "OCI index platform descriptors did not match staged manifests"
         )
+    attestations = [
+        item
+        for item in manifests
+        if item.get("platform", {}).get("os") == "unknown"
+        and item.get("platform", {}).get("architecture") == "unknown"
+    ]
+    references = {
+        item.get("annotations", {}).get("vnd.docker.reference.digest")
+        for item in attestations
+    }
+    if not all(digest in references for digest in expected.values()):
+        raise SystemExit("Each runnable OCI descriptor requires an attestation")
     args.output.write_text(
         json.dumps(
             {
