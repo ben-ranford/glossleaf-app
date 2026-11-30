@@ -68,10 +68,9 @@ jobs:
           unzip -q epubcheck.zip -d "$RUNNER_TEMP/epubcheck"
           printf '%s\n' '#!/usr/bin/env bash' "exec java -jar \"$RUNNER_TEMP/epubcheck/epubcheck-5.4.0/epubcheck.jar\" \"\$@\"" > "$RUNNER_TEMP/epubcheck-wrapper"
           chmod +x "$RUNNER_TEMP/epubcheck-wrapper"
-          ln -s "$RUNNER_TEMP/epubcheck-wrapper" "$RUNNER_TEMP/epubcheck-bin"
           mkdir -p "$RUNNER_TEMP/bin"
           ln -s "$RUNNER_TEMP/epubcheck-wrapper" "$RUNNER_TEMP/bin/epubcheck"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          epubcheck --version
+          "$RUNNER_TEMP/epubcheck-wrapper" --version
       - run: uv sync --frozen --all-groups
       - run: make ci
