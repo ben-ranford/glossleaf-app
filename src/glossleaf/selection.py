@@ -20,7 +20,18 @@ from glossleaf.locales import TranslationUnavailable, locale_for, lookup_transla
 from glossleaf.vocabulary import LEVELS, vocabulary
 
 HintType = Literal["define", "translate"]
-Provider = Literal["openrouter", "foundry", "lmstudio"]
+Provider = Literal[
+    "openrouter", "foundry", "lmstudio", "openai", "azureopenai", "anthropic", "ollama"
+]
+PROVIDER_LABELS: Final[dict[Provider, str]] = {
+    "openrouter": "OpenRouter",
+    "foundry": "Azure Foundry",
+    "openai": "OpenAI",
+    "azureopenai": "Azure OpenAI",
+    "anthropic": "Anthropic",
+    "ollama": "Ollama",
+    "lmstudio": "LM Studio",
+}
 Placement = Literal["above", "beside"]
 Density = Literal["sparse", "standard", "dense"]
 ReadingLevel = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
@@ -122,9 +133,9 @@ class AdvancedSettings:
     def __post_init__(self) -> None:
         if type(self.enabled) is not bool or type(self.colloquialisms) is not bool:
             raise ValueError("advanced enabled and colloquialisms must be booleans")
-        if self.provider not in ("openrouter", "foundry", "lmstudio"):
+        if not isinstance(self.provider, str) or self.provider not in PROVIDER_LABELS:
             raise ValueError(
-                "advanced provider must be openrouter, foundry, or lmstudio"
+                f"advanced provider must be one of {', '.join(PROVIDER_LABELS)}"
             )
         if self.model is not None and (
             self.provider != "lmstudio"

@@ -39,7 +39,7 @@ async function load(
       return Promise.resolve(
         providers ??
           response({
-            providers: [{ id: "openrouter", label: "OpenRouter" }],
+            providers: [{ id: "openrouter", label: "OpenRouter", configured: true }],
           }),
       );
     }
@@ -122,7 +122,7 @@ describe("reader page", () => {
     const language = document.querySelector("#language");
     const hintType = document.querySelector("#hint-type");
     expect(language.options).toHaveLength(2);
-    expect(language.disabled).toBe(true);
+    expect(language.disabled).toBe(false);
     language.value = "ar";
     hintType.value = "translate";
     document.querySelector("#settings").dispatchEvent(new Event("change"));
@@ -171,7 +171,9 @@ describe("reader page", () => {
         after: [],
         count: 0,
         revision: "empty",
-        advanced: { omission_reasons: { provider_skipped: 3 } },
+        advanced: {
+          omission_reasons: { provider_skipped: 3, added_later: 1, selection_limit: 0 },
+        },
       }),
     ]);
     await settle();
@@ -222,14 +224,16 @@ describe("reader page", () => {
     expect(document.querySelector("#status").textContent).toContain(
       "The provider skipped hints: 3",
     );
+    expect(document.querySelector("#status").textContent).toContain("Hints omitted: 1");
   });
 
   it("does not offer unconfigured Advanced routes", async () => {
     await load([], () => {}, undefined, response({ providers: [] }));
     await settle();
-    expect(document.querySelector("#advanced-settings").disabled).toBe(true);
+    expect(document.querySelector("#advanced-provider").disabled).toBe(false);
+    expect(document.querySelector("#advanced-enabled").disabled).toBe(true);
     expect(document.querySelector("#advanced-help").textContent).toContain(
-      "No Advanced route",
+      "Set up the selected provider",
     );
 
     await load([], () => {}, undefined, response({ invalid: true }));
@@ -239,16 +243,50 @@ describe("reader page", () => {
     );
   });
 
+  it("allows provider and language selection without Advanced consent", async () => {
+    await load(
+      [],
+      () => {},
+      undefined,
+      response({
+        providers: [
+          { id: "openai", label: "OpenAI", configured: false },
+          { id: "anthropic", label: "Anthropic", configured: false },
+        ],
+      }),
+    );
+    await settle();
+    const route = document.querySelector("#advanced-provider");
+    const target = document.querySelector("#language");
+    const consent = document.querySelector("#advanced-enabled");
+    expect(route.disabled).toBe(false);
+    expect(consent.disabled).toBe(true);
+    expect(target.disabled).toBe(false);
+    route.value = "anthropic";
+    route.dispatchEvent(new Event("change", { bubbles: true }));
+    target.value = "ar";
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(route.value).toBe("anthropic");
+    expect(target.value).toBe("ar");
+    expect(consent.checked).toBe(false);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/locales",
+      "/api/providers",
+    ]);
+  });
+
   it("describes LM Studio as a local route", async () => {
     await load(
       [response({ models: ["local-reader"] })],
       () => {},
       undefined,
-      response({ providers: [{ id: "lmstudio", label: "LM Studio" }] }),
+      response({
+        providers: [{ id: "lmstudio", label: "LM Studio", configured: true }],
+      }),
     );
     await settle();
     expect(document.querySelector("#advanced-help").textContent).toContain(
-      "LM Studio runs on this computer",
+      "configured LM Studio server",
     );
     expect(document.querySelector("#advanced-model").value).toBe("local-reader");
     expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/lmstudio/models");
@@ -261,17 +299,18 @@ describe("reader page", () => {
       undefined,
       response({
         providers: [
-          { id: "openrouter", label: "OpenRouter" },
-          { id: "lmstudio", label: "LM Studio" },
+          { id: "openrouter", label: "OpenRouter", configured: true },
+          { id: "lmstudio", label: "LM Studio", configured: true },
         ],
       }),
     );
     await settle();
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/lmstudio/models");
 
-    document.querySelector("#advanced-enabled").checked = true;
     document.querySelector("#advanced-provider").value = "lmstudio";
     document.querySelector("#settings").dispatchEvent(new Event("change"));
+    await settle();
+    document.querySelector("#advanced-enabled").click();
     await settle();
     expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/lmstudio/models");
     expect(document.querySelector("#advanced-model").value).toBe("local-reader");
@@ -288,7 +327,9 @@ describe("reader page", () => {
       ],
       () => {},
       undefined,
-      response({ providers: [{ id: "lmstudio", label: "LM Studio" }] }),
+      response({
+        providers: [{ id: "lmstudio", label: "LM Studio", configured: true }],
+      }),
     );
     await settle();
     expect(document.querySelector("#advanced-model-help").textContent).toContain(
@@ -299,7 +340,7 @@ describe("reader page", () => {
     document.querySelector("#advanced-model-retry").click();
     await settle();
     expect(document.querySelector("#advanced-model-help").textContent).toContain(
-      "No local text-generation models",
+      "No text-generation models",
     );
     expect(document.querySelector("#advanced-model-retry").hidden).toBe(false);
 
@@ -319,6 +360,7 @@ describe("reader page", () => {
   it("waits for a local model before enabling or refreshing Advanced hints", async () => {
     await load(
       [
+        response({ models: [] }),
         response({ id: "sample" }),
         response({
           before: "A swirl",
@@ -326,7 +368,6 @@ describe("reader page", () => {
           count: 1,
           revision: "initial",
         }),
-        response({ models: [] }),
         response({
           models: ["local-reader"],
         }),
@@ -340,18 +381,13 @@ describe("reader page", () => {
       () => {},
       undefined,
       response({
-        providers: [
-          { id: "openrouter", label: "OpenRouter" },
-          { id: "lmstudio", label: "LM Studio" },
-        ],
+        providers: [{ id: "lmstudio", label: "LM Studio", configured: true }],
       }),
     );
     await settle();
     chooseSample();
     await settle();
-    document.querySelector("#advanced-enabled").checked = true;
-    document.querySelector("#advanced-provider").value = "lmstudio";
-    document.querySelector("#settings").dispatchEvent(new Event("change"));
+    document.querySelector("#advanced-enabled").click();
     await settle();
     expect(document.querySelector("#advanced-preview").hidden).toBe(true);
     expect(
@@ -393,7 +429,9 @@ describe("reader page", () => {
       ],
       () => {},
       undefined,
-      response({ providers: [{ id: "lmstudio", label: "LM Studio" }] }),
+      response({
+        providers: [{ id: "lmstudio", label: "LM Studio", configured: true }],
+      }),
     );
     await settle();
     chooseSample();
@@ -434,7 +472,9 @@ describe("reader page", () => {
       ],
       () => {},
       undefined,
-      response({ providers: [{ id: "lmstudio", label: "LM Studio" }] }),
+      response({
+        providers: [{ id: "lmstudio", label: "LM Studio", configured: true }],
+      }),
     );
     await settle();
     chooseSample();
@@ -483,7 +523,9 @@ describe("reader page", () => {
       ],
       () => {},
       undefined,
-      response({ providers: [{ id: "lmstudio", label: "LM Studio" }] }),
+      response({
+        providers: [{ id: "lmstudio", label: "LM Studio", configured: true }],
+      }),
     );
     await settle();
     chooseSample();
@@ -521,8 +563,8 @@ describe("reader page", () => {
       undefined,
       response({
         providers: [
-          { id: "openrouter", label: "OpenRouter" },
-          { id: "lmstudio", label: "LM Studio" },
+          { id: "openrouter", label: "OpenRouter", configured: true },
+          { id: "lmstudio", label: "LM Studio", configured: true },
         ],
       }),
     );

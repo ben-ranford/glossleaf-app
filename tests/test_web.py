@@ -183,7 +183,15 @@ def test_advanced_discovery_and_browser_budget_overrides_are_rejected(
     monkeypatch.setattr(web, "build_provider_dispatch", configured)
     status, body = request(server, "GET", "/api/providers")
     assert status == 200 and json.loads(body) == {
-        "providers": [{"id": "lmstudio", "label": "LM Studio"}]
+        "providers": [
+            {"id": "openrouter", "label": "OpenRouter", "configured": False},
+            {"id": "foundry", "label": "Azure Foundry", "configured": False},
+            {"id": "openai", "label": "OpenAI", "configured": False},
+            {"id": "azureopenai", "label": "Azure OpenAI", "configured": False},
+            {"id": "anthropic", "label": "Anthropic", "configured": False},
+            {"id": "ollama", "label": "Ollama", "configured": False},
+            {"id": "lmstudio", "label": "LM Studio", "configured": True},
+        ]
     }
     settings = advanced_settings()
     settings["advanced"] = {"enabled": True, "cost_limit_nanodollars": 1}

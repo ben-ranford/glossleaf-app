@@ -1,6 +1,6 @@
 # Glossleaf
 
-Glossleaf adds short definitions or translations to a copy of a DRM-free English EPUB. Hints appear above the word by default. Choose beside placement to put the gloss in parentheses. The default dictionary runs offline. For model-generated hints, choose LM Studio on this computer or configure OpenRouter or Foundry.
+Glossleaf adds short definitions or translations to a copy of a DRM-free English EPUB. Hints appear above the word by default. Choose beside placement to put the gloss in parentheses. The default dictionary runs offline. For model-generated hints, configure a local or cloud provider.
 
 ## Install
 
@@ -43,20 +43,40 @@ available, or contact the release maintainer if the prompt blocks launch.
 
 The Alpine-based image is available for Linux AMD64 and ARM64 at
 `ghcr.io/ben-ranford/glossleaf`. This starts the browser interface on a
-loopback-only host port and keeps books in the current directory:
+loopback-only host port.
 
 ```sh
 docker run --rm -p 127.0.0.1:8765:8765 \
   ghcr.io/ben-ranford/glossleaf:latest
 ```
 
-Open `http://127.0.0.1:8765`. To annotate a mounted EPUB without starting the
-browser interface, use the same image:
+Open `http://127.0.0.1:8765`. Choose an EPUB through the browser, then save
+the validated download to your output folder.
+
+To build from the Dockerfile, run `docker build -t glossleaf:local .` from the
+checkout. Use `glossleaf:local` in place of the published image in these
+commands.
+
+For CLI batch conversion, mount the source folder read-only and the destination
+folder read-write. Place the source EPUBs directly in `input` before running
+this example from macOS or Linux.
 
 ```sh
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/ben-ranford/glossleaf:latest \
-  glossleaf annotate /data/book.epub --output /data/book.annotated.epub
+mkdir -p input output
+docker run --rm --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$PWD/input,target=/books,readonly" \
+  --mount "type=bind,source=$PWD/output,target=/annotated" \
+  ghcr.io/ben-ranford/glossleaf:latest \
+  glossleaf annotate --folder /books --output /annotated
 ```
+
+For a single book, use
+`glossleaf annotate /books/book.epub --output /annotated/book.annotated.epub`
+as the container command. On Windows with Docker Desktop, omit `--user` and
+use absolute Windows paths for the mount sources.
+
+For LM Studio on the Docker host or another computer, follow the
+[container network setup](docs/web.md#lm-studio-from-docker).
 
 ### From source
 
@@ -68,7 +88,7 @@ Run `glossleaf-web` and open the address it prints. Choose **Try the sample** or
 
 The preview uses the same word selections as the download. Line breaks and spacing depend on your reading software. See [running the web interface](docs/web.md) for local network access and temporary file limits.
 
-For model-generated hints, enable **Advanced hints** and choose a provider. Selecting **LM Studio** lists the available models. Choose a model and click **Use Advanced hints** to send eligible passages to it.
+Choose **Provider route** and **Target language** independently. To use model-generated hints, configure a provider and check the consent box. The LM Studio route lists available models. Click **Use Advanced hints** to send eligible passages to the selected server.
 
 ## Annotate a book
 
@@ -141,20 +161,48 @@ press Enter to accept an available default. A batch run needs an explicit or
 default model. A dry run stays offline.
 
 Glossleaf connects to `http://127.0.0.1:1234/v1`. Set
-`GLOSSLEAF_LMSTUDIO_BASE_URL` if the server uses a different loopback address
-or port. If server authentication is enabled, set `LM_API_TOKEN`. Use
+`GLOSSLEAF_LMSTUDIO_BASE_URL` if the server uses a different port or a private LAN IP address, for example
+`http://192.168.1.20:1234/v1`. If server authentication is enabled, set `LM_API_TOKEN`. Use
 `GLOSSLEAF_LMSTUDIO_OUTPUT_TOKENS` to change the 512-token limit per reply.
 
-### OpenRouter and Foundry
+### Provider configuration
 
-Enable the provider with `--advanced` or set `enabled = true` in the
-profile’s `[advanced]` section. For OpenRouter, set `OPENROUTER_API_KEY`,
-`GLOSSLEAF_OPENROUTER_MODEL`, `GLOSSLEAF_OPENROUTER_PROVIDER`, and the four
-bounds named
-`GLOSSLEAF_OPENROUTER_{INPUT_NANOUSD_PER_TOKEN,OUTPUT_NANOUSD_PER_TOKEN,NANOUSD_PER_REQUEST,OUTPUT_TOKENS}`.
-For Foundry, set `AZURE_OPENAI_ENDPOINT`, one of `AZURE_OPENAI_API_KEY` or
-`AZURE_OPENAI_ACCESS_TOKEN`, `GLOSSLEAF_AZURE_DEPLOYMENT`, and the matching
-`GLOSSLEAF_FOUNDRY_*` bounds. Prices are integer nano-US dollars.
+Set provider variables on the computer or container running Glossleaf. Choose
+the route in the browser, or pass `--advanced --advanced-provider ROUTE` to
+the CLI. Use a model or deployment that supports structured JSON output. If
+you set a provider in a reader profile, set `enabled = true` in its
+`[advanced]` section to opt in.
+
+| Provider | Route | Environment variables |
+| --- | --- | --- |
+| OpenAI | `openai` | `OPENAI_API_KEY`, `GLOSSLEAF_OPENAI_MODEL` |
+| Azure OpenAI | `azureopenai` | `GLOSSLEAF_AZUREOPENAI_ENDPOINT`, `GLOSSLEAF_AZUREOPENAI_DEPLOYMENT`, and one of `GLOSSLEAF_AZUREOPENAI_API_KEY` or `GLOSSLEAF_AZUREOPENAI_ACCESS_TOKEN` |
+| Azure Foundry | `foundry` | `AZURE_OPENAI_ENDPOINT`, `GLOSSLEAF_AZURE_DEPLOYMENT`, and one of `AZURE_OPENAI_API_KEY` or `AZURE_OPENAI_ACCESS_TOKEN` |
+| Anthropic | `anthropic` | `ANTHROPIC_API_KEY`, `GLOSSLEAF_ANTHROPIC_MODEL` |
+| OpenRouter | `openrouter` | `OPENROUTER_API_KEY`, `GLOSSLEAF_OPENROUTER_MODEL`, `GLOSSLEAF_OPENROUTER_PROVIDER` |
+| Ollama | `ollama` | `GLOSSLEAF_OLLAMA_MODEL`; optional `GLOSSLEAF_OLLAMA_BASE_URL` (default `http://127.0.0.1:11434`) |
+| LM Studio | `lmstudio` | Optional `GLOSSLEAF_LMSTUDIO_BASE_URL`, `LM_API_TOKEN` and `GLOSSLEAF_LMSTUDIO_MODEL` |
+
+For the Azure routes, use the HTTPS resource URL, with an optional
+`/openai/v1` suffix. For each cloud route, also set these variables with its
+uppercase route ID as `ROUTE`. Prices are integer nano-US dollars.
+
+- `GLOSSLEAF_ROUTE_INPUT_NANOUSD_PER_TOKEN`
+- `GLOSSLEAF_ROUTE_OUTPUT_NANOUSD_PER_TOKEN`
+- `GLOSSLEAF_ROUTE_NANOUSD_PER_REQUEST`
+- `GLOSSLEAF_ROUTE_OUTPUT_TOKENS`
+
+For example, OpenAI requires `GLOSSLEAF_OPENAI_OUTPUT_TOKENS` and its matching
+price variables. The default book budget is 1,000,000 nano-US dollars
+(US$0.001). Set `GLOSSLEAF_ROUTE_BOOK_COST_LIMIT_NANODOLLARS` to set a
+different per-book cap for that route. Choose a cap that covers your
+configured model's estimated request cost. The operator cap takes precedence
+over the cap in a reader profile.
+
+The local routes have a default output limit of 512 tokens.
+Use `GLOSSLEAF_LMSTUDIO_OUTPUT_TOKENS` or `GLOSSLEAF_OLLAMA_OUTPUT_TOKENS` to
+change it. In Docker, see the [host network setup](docs/web.md#lm-studio-from-docker)
+and use port 11434 for Ollama.
 
 The profile limits requests, time, estimated cost, and source excerpt size for
 each book. Use `colloquialisms = true` only when you want provider discovery of

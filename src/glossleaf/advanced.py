@@ -25,7 +25,9 @@ from glossleaf.expressions import Expression, discover, prefer_phrases
 from glossleaf.foundry import AzureFoundry, FoundryConfig
 from glossleaf.lmstudio import LMStudio, LMStudioConfig
 from glossleaf.openrouter import OpenRouter, OpenRouterConfig
+from glossleaf.provider_messages import messages_dispatch
 from glossleaf.render import AnnotationPlan, Candidate, TextSlot, _groups, validate_plan
+from glossleaf.responses import ResponsesClient, responses_dispatch
 from glossleaf.selection import _DENSITY_WORDS_PER_HINT, _WORD, Hint
 
 
@@ -97,14 +99,18 @@ def build_provider_dispatch(
     if advanced is None or not advanced.enabled:
         raise ValueError("Advanced mode is not enabled for this profile.")
     prefix = f"GLOSSLEAF_{advanced.provider.upper()}"
-    local = advanced.provider == "lmstudio"
+    provider = advanced.provider
+    local = provider in ("lmstudio", "ollama")
     limits = Limits(
         advanced.request_limit,
-        advanced.cost_limit_nanodollars,
+        _operator_integer(
+            f"{prefix}_BOOK_COST_LIMIT_NANODOLLARS",
+            default=advanced.cost_limit_nanodollars,
+        ),
         advanced.time_limit_seconds,
         _operator_integer(f"{prefix}_OUTPUT_TOKENS", default=512 if local else None),
     )
-    if local:
+    if provider == "lmstudio":
         config = LMStudioConfig.from_environment(model=advanced.model)
         budget = BookBudget(limits, Price(0, 0))
         return (
@@ -112,15 +118,19 @@ def build_provider_dispatch(
             f"{config.base_url}#{config.model}",
         )
 
-    budget = BookBudget(
-        limits,
-        Price(
+    price = (
+        Price(0, 0)
+        if local
+        else Price(
             _operator_integer(f"{prefix}_INPUT_NANOUSD_PER_TOKEN", minimum=0),
             _operator_integer(f"{prefix}_OUTPUT_NANOUSD_PER_TOKEN", minimum=0),
             _operator_integer(f"{prefix}_NANOUSD_PER_REQUEST", minimum=0),
-        ),
+        )
     )
-    if advanced.provider == "openrouter":
+    budget = BookBudget(limits, price)
+    if provider in ("anthropic", "ollama"):
+        return messages_dispatch(provider, budget)
+    if provider == "openrouter":
         openrouter_config = OpenRouterConfig.from_environment(
             model=os.environ.get("GLOSSLEAF_OPENROUTER_MODEL", ""),
             provider=os.environ.get("GLOSSLEAF_OPENROUTER_PROVIDER", ""),
@@ -130,7 +140,20 @@ def build_provider_dispatch(
             OpenRouter(openrouter_config).budgeted_dispatch(budget),
             openrouter_config.model,
         )
-    foundry_config = FoundryConfig.from_environment()
+    if provider == "openai":
+        model = os.environ.get("GLOSSLEAF_OPENAI_MODEL", "")
+        client = ResponsesClient(
+            "https://api.openai.com/v1/responses", os.environ.get("OPENAI_API_KEY", "")
+        )
+        return (
+            responses_dispatch(
+                model, budget, lambda body, timeout: client.send(body, timeout=timeout)
+            ),
+            model,
+        )
+    foundry_config = FoundryConfig.from_environment(
+        azure_openai=provider == "azureopenai"
+    )
     return (
         AzureFoundry(foundry_config).budgeted_dispatch(budget),
         foundry_config.deployment,

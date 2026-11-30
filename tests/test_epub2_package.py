@@ -152,3 +152,19 @@ def test_invalid_manifest_resource(failure: str) -> None:
         del chapter.attrib[failure]
     with pytest.raises(EPUBError, match="EPUB 2 manifest"):
         promote_package(root, source(), {})
+
+
+def test_navigation_without_a_page_list_has_only_a_toc() -> None:
+    book = source()
+    ncx_path = "nav/toc.ncx"
+    ncx = etree.fromstring(NCX_DATA)
+    pages = ncx.find(f"{{{NCX}}}pageList")
+    assert pages is not None
+    ncx.remove(pages)
+    book.entries[ncx_path] = replace(book.entries[ncx_path], data=etree.tostring(ncx))
+    changed: dict[str, ArchiveEntry] = {}
+    promote_package(etree.fromstring(PACKAGE), book, changed)
+    document = etree.fromstring(changed["nav/glossleaf-navigation-2.xhtml"].data)
+    assert [nav.get(f"{{{EPUB}}}type") for nav in document.iter(f"{{{XHTML}}}nav")] == [
+        "toc"
+    ]

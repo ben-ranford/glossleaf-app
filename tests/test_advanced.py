@@ -7,16 +7,25 @@ from lxml import etree
 from test_render import publication
 
 from glossleaf.advanced import (
+    _boundaries,
     _expression_candidate,
     _passages,
     _slot_position,
     advanced_cache_identity,
+    build_provider_dispatch,
     resolve_advanced,
     script_validator,
 )
+from glossleaf.book_budget import BudgetExceeded
 from glossleaf.expressions import Expression
 from glossleaf.render import TextSlot, apply_plan, plan_book
-from glossleaf.selection import AdvancedSettings, Profile, profile_from_settings
+from glossleaf.responses import ResponsesClient, ResponsesReply
+from glossleaf.selection import (
+    AdvancedSettings,
+    Profile,
+    Provider,
+    profile_from_settings,
+)
 
 
 def _profile(**advanced: Any) -> Profile:
@@ -289,6 +298,11 @@ def test_passage_boundaries_and_expression_slots_preserve_exact_spans() -> None:
     )
     assert candidate.hint.end == len(slot.value)
     assert _slot_position(len(slot.value), [slot]) == (0, len(slot.value))
+    following = TextSlot(etree.Element("span"), "text", " again")
+    assert _boundaries([slot, following]) == (len(slot.value),)
+    assert _slot_position(len(slot.value), [slot, following]) == (1, 0)
+    with pytest.raises(ValueError, match="outside"):
+        _slot_position(len(slot.value) + len(following.value) + 1, [slot, following])
     with pytest.raises(ValueError, match="crosses"):
         _expression_candidate(
             Expression(0, len(slot.value) + 1, f"{slot.value}x", "C1"),
@@ -348,3 +362,98 @@ def test_profile_model_overrides_operator_default(
         _profile(provider="lmstudio", model="selected"),
     )
     assert build_provider_dispatch(plan)[1].endswith("#selected")
+
+
+@pytest.mark.parametrize(
+    ("provider", "endpoint"),
+    [
+        ("openai", "https://api.openai.com/v1/responses"),
+        ("azureopenai", "https://reading.openai.azure.com/openai/v1/responses"),
+        ("foundry", "https://reading.services.ai.azure.com/openai/v1/responses"),
+    ],
+)
+def test_configured_responses_route_dispatches_stateless_messages(
+    monkeypatch: pytest.MonkeyPatch, provider: Provider, endpoint: str
+) -> None:
+    prefix = f"GLOSSLEAF_{provider.upper()}"
+    for suffix in (
+        "INPUT_NANOUSD_PER_TOKEN",
+        "OUTPUT_NANOUSD_PER_TOKEN",
+        "NANOUSD_PER_REQUEST",
+    ):
+        monkeypatch.setenv(f"{prefix}_{suffix}", "1")
+    monkeypatch.setenv(f"{prefix}_OUTPUT_TOKENS", "120")
+    monkeypatch.setenv(f"{prefix}_INPUT_NANOUSD_PER_TOKEN", "3000")
+    cap = f"{prefix}_BOOK_COST_LIMIT_NANODOLLARS"
+    monkeypatch.delenv(cap, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "operator-key")
+    monkeypatch.setenv("GLOSSLEAF_OPENAI_MODEL", "reader-model")
+    monkeypatch.setenv("GLOSSLEAF_AZUREOPENAI_API_KEY", "azure-key")
+    monkeypatch.delenv("GLOSSLEAF_AZUREOPENAI_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("GLOSSLEAF_AZUREOPENAI_DEPLOYMENT", "reader-model")
+    monkeypatch.setenv(
+        "GLOSSLEAF_AZUREOPENAI_ENDPOINT", "https://reading.openai.azure.com"
+    )
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "foundry-key")
+    monkeypatch.delenv("AZURE_OPENAI_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("GLOSSLEAF_AZURE_DEPLOYMENT", "reader-model")
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://reading.services.ai.azure.com")
+
+    def send(client: ResponsesClient, body: bytes, *, timeout: float) -> ResponsesReply:
+        document = json.loads(body)
+        assert client.endpoint == endpoint
+        assert 0 < timeout <= 60
+        assert document["model"] == "reader-model"
+        assert document["store"] is False
+        assert document["max_output_tokens"] == 120
+        assert document["text"]["format"]["strict"] is True
+        assert "reasoning" not in document
+        assert b"operator-key" not in body and b"azure-key" not in body
+        return ResponsesReply('{"records":[]}', 10, 3, "id")
+
+    monkeypatch.setattr(ResponsesClient, "send", send)
+    book = publication("<body><p>An eddy spun in the water.</p></body>")
+    plan = plan_book(book, _profile(provider=provider))
+    dispatch, _ = build_provider_dispatch(plan)
+    with pytest.raises(BudgetExceeded, match="estimated cost limit"):
+        dispatch({"excerpt": "An eddy."})
+
+    monkeypatch.setenv(cap, "20000000")
+    dispatch, model = build_provider_dispatch(plan)
+    assert model == "reader-model"
+    assert dispatch({"excerpt": "An eddy."}) == '{"records":[]}'
+    assert dispatch.provider_requests() == 1  # type: ignore[attr-defined]
+    if provider == "openai":
+        monkeypatch.delenv("GLOSSLEAF_OPENAI_MODEL")
+        with pytest.raises(ValueError, match="Configure a model"):
+            build_provider_dispatch(plan)
+
+
+@pytest.mark.parametrize(
+    ("provider", "model_var", "identity"),
+    [
+        ("anthropic", "GLOSSLEAF_ANTHROPIC_MODEL", "reader-model"),
+        ("ollama", "GLOSSLEAF_OLLAMA_MODEL", "http://127.0.0.1:11434#reader-model"),
+    ],
+)
+def test_messages_providers_require_operator_configuration(
+    monkeypatch: pytest.MonkeyPatch, provider: Provider, model_var: str, identity: str
+) -> None:
+    prefix = f"GLOSSLEAF_{provider.upper()}"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "operator-key")
+    monkeypatch.delenv("GLOSSLEAF_OLLAMA_BASE_URL", raising=False)
+    for suffix in (
+        "INPUT_NANOUSD_PER_TOKEN",
+        "OUTPUT_NANOUSD_PER_TOKEN",
+        "NANOUSD_PER_REQUEST",
+    ):
+        monkeypatch.setenv(f"{prefix}_{suffix}", "1")
+    monkeypatch.setenv(f"{prefix}_OUTPUT_TOKENS", "120")
+    book = publication("<body><p>An eddy spun in the water.</p></body>")
+    plan = plan_book(book, _profile(provider=provider))
+    monkeypatch.delenv(model_var, raising=False)
+    with pytest.raises(ValueError, match=model_var):
+        build_provider_dispatch(plan)
+    monkeypatch.setenv(model_var, "reader-model")
+    _, label = build_provider_dispatch(plan)
+    assert label == identity

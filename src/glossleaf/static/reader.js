@@ -3,7 +3,7 @@ import { describeError, revisionMatches, settingsFrom } from "./app.js";
 /** @typedef {{text: string, hint?: string}} PreviewPart */
 /** @typedef {{before: string, after: PreviewPart[], count: number, revision: string, message?: string, advanced?: {omission_reasons?: Record<string, number>}}} Preview */
 /** @typedef {{tag: string, autonym: string, direction: "ltr" | "rtl", offline: boolean}} Locale */
-/** @typedef {{id: string, label: string}} Provider */
+/** @typedef {{id: string, label: string, configured: boolean}} Provider */
 /** @typedef {() => Promise<void>} Retry */
 /** @typedef {{book: string | null, preview: Preview | null, revision: string | null, retry: Retry | null, busy: boolean, locales: Locale[], providers: Provider[], advancedResolved: boolean, activeProvider: string, lmstudioRequest: number, lmstudioRefreshPending: boolean}} ReaderState */
 
@@ -148,7 +148,6 @@ function selectedLocale() {
 
 function updateLanguageControl() {
   const translating = select("hint-type").value === "translate";
-  select("language").disabled = !translating;
   const locale = selectedLocale();
   $("language-help").textContent = translating
     ? locale?.offline
@@ -157,16 +156,21 @@ function updateLanguageControl() {
     : "Kept for Translate. Define uses English.";
 }
 
+function selectedProviderIsConfigured() {
+  return state.providers.some(
+    (route) => route.id === select("advanced-provider").value && route.configured,
+  );
+}
+
 function updateAdvancedControls() {
-  const available = state.providers.length > 0;
-  const settings = /** @type {HTMLFieldSetElement} */ ($("advanced-settings"));
-  settings.disabled = !available;
-  const enabled = input("advanced-enabled").checked;
-  select("advanced-provider").disabled = !enabled;
+  const available = selectedProviderIsConfigured();
+  const consent = input("advanced-enabled");
+  consent.disabled = state.busy || !available;
+  const enabled = consent.checked;
   const local = select("advanced-provider").value === "lmstudio";
   $("advanced-model-field").hidden = !local;
-  select("advanced-model").disabled = !enabled || !local;
-  input("colloquialisms").disabled = !enabled;
+  select("advanced-model").disabled = state.busy || !local;
+  input("colloquialisms").disabled = state.busy || !enabled;
   const modelReady = !local || select("advanced-model").value !== "";
   $("advanced-preview").hidden = !(
     available &&
@@ -179,13 +183,13 @@ function updateAdvancedControls() {
 }
 
 function advancedHelp() {
-  if (state.providers.length === 0) {
-    return "No Advanced route is configured on this computer.";
+  if (!selectedProviderIsConfigured()) {
+    return "Set up the selected provider on the computer running Glossleaf to use Advanced hints.";
   }
   if (select("advanced-provider").value === "lmstudio") {
-    return "LM Studio runs on this computer. Requests start only when you choose Use Advanced hints.";
+    return "Glossleaf uses the configured LM Studio server. Passages are sent only when you choose Use Advanced hints.";
   }
-  return "Credentials stay on this computer. Advanced requests start only when you choose Use Advanced hints.";
+  return "Credentials stay on the computer running Glossleaf. Passages are sent only when you choose Use Advanced hints.";
 }
 
 /** @param {Provider[]} providers */
@@ -197,22 +201,29 @@ function showProviders(providers) {
   for (const route of providers) {
     const option = document.createElement("option");
     option.value = route.id;
-    option.textContent = route.label;
+    option.textContent = route.configured
+      ? route.label
+      : `${route.label} (setup required)`;
     provider.append(option);
   }
+  const preferred = providers.find((route) => route.configured) ?? providers[0];
   provider.value = providers.some((route) => route.id === selected)
     ? selected
-    : (providers[0]?.id ?? "");
+    : (preferred?.id ?? "");
   state.activeProvider = provider.value;
   $("advanced-help").textContent = advancedHelp();
   updateAdvancedControls();
   if (provider.value === "lmstudio") {
-    void loadLMStudioModels().then((loaded) => {
-      if (loaded) {
-        void refreshLMStudioPreview();
-      }
-    });
+    discoverLMStudioModels();
   }
+}
+
+function discoverLMStudioModels() {
+  void loadLMStudioModels().then((loaded) => {
+    if (loaded) {
+      void refreshLMStudioPreview();
+    }
+  });
 }
 
 /** @param {string[]} models */
@@ -228,8 +239,8 @@ function showLMStudioModels(models) {
   }
   model.value = models.includes(selected) ? selected : (models[0] ?? "");
   $("advanced-model-help").textContent = models.length
-    ? "Models available from local LM Studio."
-    : "No local text-generation models are available. Start LM Studio and load a model.";
+    ? "Models available from the LM Studio server."
+    : "No text-generation models are available. Start LM Studio and load a model.";
   $("advanced-model-retry").hidden = models.length > 0;
 }
 
@@ -384,7 +395,7 @@ async function preview() {
     select("advanced-model").value === ""
   ) {
     invalidatePreview();
-    message("Waiting for a local LM Studio model.");
+    message("Waiting for an LM Studio model.");
     return;
   }
   state.preview = null;
@@ -584,6 +595,17 @@ const dropZone = /** @type {HTMLElement} */ ($("drop-zone"));
 bookInput.addEventListener("change", () => void selectBook(bookInput.files?.[0]));
 $("sample").addEventListener("click", sample);
 $("settings").addEventListener("change", async () => {
+  const selectedProvider = select("advanced-provider").value;
+  const providerChanged = state.activeProvider !== selectedProvider;
+  if (providerChanged) {
+    state.activeProvider = selectedProvider;
+    state.lmstudioRequest += 1;
+    input("advanced-enabled").checked = false;
+    if (selectedProvider === "lmstudio") {
+      select("advanced-model").replaceChildren();
+      discoverLMStudioModels();
+    }
+  }
   if (
     select("reading-level").value === "" &&
     (select("hint-type").value !== "define" ||
@@ -595,19 +617,7 @@ $("settings").addEventListener("change", async () => {
   updateLanguageControl();
   updateAdvancedControls();
   $("advanced-help").textContent = advancedHelp();
-  const selectedProvider = select("advanced-provider").value;
-  const providerChanged = state.activeProvider !== selectedProvider;
-  if (providerChanged) {
-    state.activeProvider = selectedProvider;
-    state.lmstudioRequest += 1;
-  }
   setBusy(true);
-  if (providerChanged && selectedProvider === "lmstudio") {
-    await loadLMStudioModels();
-  }
-  if (state.activeProvider !== selectedProvider) {
-    return;
-  }
   await preview();
   setBusy(false);
 });
