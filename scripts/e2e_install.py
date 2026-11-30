@@ -53,11 +53,75 @@ def invoke_browser(url: str, fixture: Path, downloads: Path, engine: str) -> Non
         ],
         check=True,
     )
-    for name in ("sample-above.epub", "sample-advanced.epub", "uploaded-beside.epub"):
+    for name in (
+        "sample-keyboard-mobile.epub",
+        "sample-keyboard-wide.epub",
+        "sample-above.epub",
+        "sample-advanced.epub",
+        "uploaded-beside.epub",
+    ):
         output = downloads / name
         if not output.is_file() or not output.read_bytes().startswith(b"PK"):
             raise RuntimeError(f"Browser did not download a valid EPUB: {name}")
         epubcheck(output)
+
+
+def saved_profiles(directory: Path) -> tuple[Path, Path, Path]:
+    """Return profiles covering each schema accepted by Glossleaf 0.3.0."""
+    advanced = directory / "saved-advanced.toml"
+    advanced.write_text(
+        'schema_version = 3\nreading_level = "A1"\n'
+        '[advanced]\nenabled = false\nprovider = "lmstudio"\nmodel = "saved-model"\n',
+        encoding="utf-8",
+    )
+    return (
+        ROOT / "profiles/reader-beside.toml",
+        ROOT / "profiles/reader-level-a1.toml",
+        advanced,
+    )
+
+
+def verify_saved_profiles(cli: Path, fixture: Path, directory: Path) -> None:
+    source = fixture.read_bytes()
+    for schema, profile in enumerate(saved_profiles(directory), start=1):
+        original_profile = profile.read_bytes()
+        output = directory / f"profile-{schema}.epub"
+        conversion = subprocess.run(
+            [
+                cli,
+                "annotate",
+                fixture,
+                "--profile",
+                profile,
+                "--output",
+                output,
+                "--json",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        report = json.loads(conversion.stdout)
+        expected = {
+            "status": "completed",
+            "validator": "passed",
+            "hints": 1,
+            "profile_version": schema,
+            "placement": "beside" if schema == 1 else "above",
+            "language": "en",
+        }
+        if schema >= 2:
+            expected.update(reading_level="A1", hint_type="define", density="sparse")
+        if schema == 3:
+            expected.update(advanced=False, advanced_provider="lmstudio")
+        for key, value in expected.items():
+            if report[key] != value:
+                raise RuntimeError(
+                    f"Saved profile schema {schema} changed {key}: {report[key]!r}"
+                )
+        epubcheck(output)
+        if fixture.read_bytes() != source or profile.read_bytes() != original_profile:
+            raise RuntimeError(f"Saved profile schema {schema} changed its input")
 
 
 def main() -> None:
@@ -125,6 +189,7 @@ def main() -> None:
         if hashlib.sha256(fixture.read_bytes()).digest() != original_hash:
             raise RuntimeError("Installed CLI changed the original EPUB")
         epubcheck(annotated)
+        verify_saved_profiles(cli, fixture, root)
 
         subprocess.run(
             [cli, "annotate", "--folder", books, "--output", folder_output, "--json"],
@@ -212,6 +277,10 @@ def main() -> None:
                             "Installed web server did not start"
                         ) from error
                     invoke_browser(url, fixture, root / "downloads", args.engine)
+                    if hashlib.sha256(fixture.read_bytes()).digest() != original_hash:
+                        raise RuntimeError(
+                            "Installed browser changed the original EPUB"
+                        )
                     if not LMStudioStub.requested_chat:
                         raise RuntimeError(
                             "Browser E2E did not dispatch the LM Studio stub"

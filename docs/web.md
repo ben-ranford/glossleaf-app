@@ -16,10 +16,15 @@ forward it. Publish it only to a loopback host address, for example
 
 ## Convert a book
 
-1. Choose the sample, drop an EPUB on the book chooser, or use the file control.
+1. Select **Try the Glossleaf sample**, drop a DRM-free English EPUB on the book chooser, or use the file control. The sample works with the local dictionary.
 2. Set the hint density and choose above or beside placement. Add any words you already know.
 3. Compare the original passage with the annotated preview. The hint count covers the whole book.
-4. Generate the EPUB. Glossleaf applies the previewed selections and validates the result with EPUBCheck. Save the download under a new name.
+4. Select **Generate and download EPUB**. Glossleaf applies the previewed selections and validates the result with EPUBCheck. Save the download under a new name.
+
+When you load a book with the keyboard, focus moves to the comparison heading
+when the preview is ready. If you move focus or scroll while it loads, the
+reader keeps your place. Press **Tab** to reach the download button. In Safari
+on macOS, press **Option+Tab** if **Tab** skips buttons.
 
 The reader controls keep the original output settings until you select a
 reading level or translation. Choose **Define** for English definitions, or
@@ -30,14 +35,15 @@ but always renders English hints.
 
 ## Optional Advanced hints
 
-Advanced hints are off by default. Start the LM Studio server on the same
-computer or a trusted computer on your network. Make a chat model available, then open
-`glossleaf-web`. When **LM Studio** is the selected provider, the reader lists
+Open **Advanced hints** to show the optional provider controls. For LM Studio,
+start the server on the same computer or a trusted computer on your network.
+Make a chat model available, then open `glossleaf-web`. When **LM Studio** is
+the selected provider, the reader lists
 its models at startup, even before you choose a book. Switching to **LM Studio**
 also loads the list.
 
-Enable **Advanced hints**, select a model, and choose a book or the sample.
-Click **Use Advanced hints** to send eligible short passages to that model.
+Select a model and check the consent box. Choose a book or the sample. Select
+**Use Advanced hints** to send eligible short passages to that model.
 If the model list is empty, load a chat model and retry. If the reader cannot
 reach the server, check its address and authentication, then retry.
 

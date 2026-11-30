@@ -14,6 +14,8 @@ if (!url || !fixture || !downloads || !["chromium", "webkit"].includes(engine)) 
 const browser = await { chromium, webkit }[engine].launch({ headless: true });
 const context = await browser.newContext({ acceptDownloads: true });
 const page = await context.newPage();
+const forwardTab =
+  engine === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
 
 async function waitForPreview() {
   await page.waitForFunction(() =>
@@ -21,34 +23,117 @@ async function waitForPreview() {
   );
 }
 
-async function download(name) {
+async function download(name, activate = () => page.locator("#export").click()) {
   const event = page.waitForEvent("download");
-  await page.locator("#export").click();
+  await activate();
   const result = await event;
+  assert.equal(result.suggestedFilename(), "annotated.epub");
   const target = path.join(downloads, name);
   await result.saveAs(target);
+}
+
+async function expectFocused(selector) {
+  await page.waitForFunction(
+    (target) => document.activeElement?.matches(target),
+    selector,
+  );
+}
+
+async function chooseSampleWithKeyboard() {
+  await page.locator("#book").focus();
+  await page.keyboard.press(forwardTab);
+  await expectFocused("#sample");
+  await page.keyboard.press("Enter");
+}
+
+async function offlineExport(viewport, name) {
+  await page.setViewportSize(viewport);
+  await chooseSampleWithKeyboard();
+  await waitForPreview();
+  await expectFocused("#comparison-heading");
+  const positions = await page.evaluate(() => {
+    const top = (selector) =>
+      Math.round(
+        document.querySelector(selector).getBoundingClientRect().top + scrollY,
+      );
+    return { comparison: top("#comparison"), export: top("#export") };
+  });
+  console.log(
+    `Reader ${viewport.width} × ${viewport.height} ${JSON.stringify(positions)}`,
+  );
+  for (let count = 0; count < 4; count += 1) {
+    await page.keyboard.press(forwardTab);
+    if (
+      await page
+        .locator("#export")
+        .evaluate((button) => document.activeElement === button)
+    ) {
+      break;
+    }
+  }
+  await expectFocused("#export");
+  await download(name, () => page.keyboard.press("Enter"));
+  await page.waitForFunction(() =>
+    document.querySelector("#status")?.textContent?.includes("ready to download"),
+  );
 }
 
 try {
   await mkdir(downloads, { recursive: true });
 
-  await page.setViewportSize({ width: 1680, height: 1000 });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url, { waitUntil: "networkidle" });
   await page
     .locator("#language option[value='zh-Hans']")
     .waitFor({ state: "attached" });
+  const summary = page.locator(".reader-advanced summary");
+  const provider = page.locator("#advanced-provider");
+  assert.equal(await provider.isVisible(), false, "Advanced settings start closed");
+  assert.equal(await page.locator("#comparison").isVisible(), false);
+  await offlineExport({ width: 390, height: 844 }, "sample-keyboard-mobile.epub");
+  await offlineExport({ width: 1680, height: 1000 }, "sample-keyboard-wide.epub");
   const wide = await page.locator(".reader-shell").boundingBox();
   assert(wide && wide.width > 900, "the desktop reader must use a wide layout");
   assert(wide && wide.width <= 1680, "the reader must stay within the viewport");
 
-  await page.locator("#sample").click();
+  // Leave the sample request pending while keyboard navigation moves elsewhere.
+  let finishPreview;
+  const pendingPreview = new Promise((resolve) => {
+    finishPreview = resolve;
+  });
+  const previewEndpoint = "**/api/books/*/preview";
+  await page.route(
+    previewEndpoint,
+    async (route) => {
+      await pendingPreview;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const request = page.waitForRequest((item) => item.url().endsWith("/preview"));
+  try {
+    await chooseSampleWithKeyboard();
+    await request;
+    await summary.focus();
+  } finally {
+    finishPreview();
+  }
   await waitForPreview();
+  await expectFocused(".reader-advanced summary");
+
+  await page.locator("#density").focus();
   await page.locator("#density").selectOption("dense");
   await waitForPreview();
+  await expectFocused("#density");
+
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await provider.waitFor({ state: "visible" });
   await page
     .locator("#advanced-provider option[value='openai']")
     .waitFor({ state: "attached" });
-  await page.locator("#advanced-provider").selectOption("openai");
+  await provider.selectOption("openai");
+  await page.locator("#advanced-model-field").waitFor({ state: "hidden" });
   await page.locator("#hint-type").selectOption("translate");
   await page.locator("#language").selectOption("ar");
   await page.locator("#placement").selectOption("above");
@@ -68,7 +153,15 @@ try {
     "the target-language preference must not require an Advanced route",
   );
 
-  await page.locator("#advanced-provider").selectOption("lmstudio");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await provider.waitFor({ state: "hidden" });
+  await page.keyboard.press("Enter");
+  await provider.waitFor({ state: "visible" });
+  assert.equal(await provider.inputValue(), "openai");
+  assert.equal(await page.locator("#language").inputValue(), "ar");
+
+  await provider.selectOption("lmstudio");
   await page
     .locator("#advanced-model option[value='stub-model']")
     .waitFor({ state: "attached" });
@@ -94,6 +187,7 @@ try {
 
   await page.locator("#book").setInputFiles(fixture);
   await waitForPreview();
+  await expectFocused("#comparison-heading");
   await page.locator("#advanced-enabled").uncheck();
   await waitForPreview();
   await page.locator("#placement").selectOption("beside");
