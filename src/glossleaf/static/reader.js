@@ -93,6 +93,27 @@ function message(text, failure = false) {
   $("retry").hidden = !failure || state.retry === null;
 }
 
+function followFocus() {
+  const navigation = new AbortController();
+  const cancel = () => navigation.abort();
+  const options = { signal: navigation.signal };
+  document.addEventListener("focusin", cancel, options);
+  document.addEventListener("pointerdown", cancel, options);
+  return (/** @type {HTMLElement} */ target) => {
+    if (!navigation.signal.aborted) {
+      cancel();
+      target.focus();
+    }
+  };
+}
+
+function sourceFocusTarget() {
+  if (!$("retry").hidden) {
+    return $("retry");
+  }
+  return $("comparison").hidden ? $("density") : $("comparison-heading");
+}
+
 /** @param {boolean} busy */
 function setBusy(busy) {
   state.busy = busy;
@@ -384,7 +405,8 @@ function showPreview(preview) {
   updateAdvancedControls();
 }
 
-async function preview() {
+/** @param {Retry} [retry] */
+async function preview(retry = preview) {
   if (!state.book) {
     message("Choose an EPUB or start the sample.", true);
     return;
@@ -429,7 +451,7 @@ async function preview() {
     const result = /** @type {Preview} */ (await response.json());
     state.preview = result;
     state.revision = result.revision;
-    state.retry = preview;
+    state.retry = retry;
     showPreview(result);
     message(
       result.count === 0
@@ -437,7 +459,7 @@ async function preview() {
         : `Preview ready. ${result.count} hint${result.count === 1 ? "" : "s"} selected.`,
     );
   } catch (error) {
-    state.retry = preview;
+    state.retry = retry;
     message(errorMessage(error), true);
   }
 }
@@ -509,11 +531,20 @@ async function advancedPreview() {
   }
 }
 
+async function retrySourcePreview() {
+  const focus = followFocus();
+  setBusy(true);
+  await preview(retrySourcePreview);
+  setBusy(false);
+  focus(sourceFocusTarget());
+}
+
 /** @param {File | undefined} file */
 async function selectBook(file) {
   if (!file || state.busy) {
     return;
   }
+  const focus = followFocus();
   setBusy(true);
   await releaseBook();
   message("Checking your EPUB locally.");
@@ -525,12 +556,13 @@ async function selectBook(file) {
     });
     state.book = /** @type {{id: string}} */ (await response.json()).id;
     $("book-name").textContent = file.name;
-    await preview();
+    await preview(retrySourcePreview);
   } catch (error) {
     state.retry = () => selectBook(file);
     message(errorMessage(error), true);
   } finally {
     setBusy(false);
+    focus(sourceFocusTarget());
   }
 }
 
@@ -538,6 +570,7 @@ async function sample() {
   if (state.busy) {
     return;
   }
+  const focus = followFocus();
   setBusy(true);
   await releaseBook();
   message("Preparing the sample locally.");
@@ -545,12 +578,13 @@ async function sample() {
     const response = await request("/api/sample", { method: "POST" });
     state.book = /** @type {{id: string}} */ (await response.json()).id;
     $("book-name").textContent = "Glossleaf sample";
-    await preview();
+    await preview(retrySourcePreview);
   } catch (error) {
     state.retry = sample;
     message(errorMessage(error), true);
   } finally {
     setBusy(false);
+    focus(sourceFocusTarget());
   }
 }
 
@@ -563,6 +597,7 @@ async function exportBook() {
     message("Refresh the preview before export.", true);
     return;
   }
+  const focus = followFocus();
   setBusy(true);
   message("Creating and validating your annotated EPUB.");
   try {
@@ -586,6 +621,7 @@ async function exportBook() {
     message(errorMessage(error), true);
   } finally {
     setBusy(false);
+    focus($("retry").hidden ? $("export") : $("retry"));
   }
 }
 
@@ -595,6 +631,8 @@ const dropZone = /** @type {HTMLElement} */ ($("drop-zone"));
 bookInput.addEventListener("change", () => void selectBook(bookInput.files?.[0]));
 $("sample").addEventListener("click", sample);
 $("settings").addEventListener("change", async () => {
+  const active = /** @type {HTMLElement} */ (document.activeElement);
+  const focus = followFocus();
   const selectedProvider = select("advanced-provider").value;
   const providerChanged = state.activeProvider !== selectedProvider;
   if (providerChanged) {
@@ -620,6 +658,7 @@ $("settings").addEventListener("change", async () => {
   setBusy(true);
   await preview();
   setBusy(false);
+  focus(active);
 });
 void loadLocales();
 void loadProviders();

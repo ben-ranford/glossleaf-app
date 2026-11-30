@@ -241,15 +241,27 @@ small {
   opacity: 0.55;
 }
 
-.popup-button[hidden] {
+.popup-button[hidden],
+.popup-field[hidden],
+.reader-comparison[hidden] {
   display: none;
 }
 
 .popup-field input:focus-visible,
 .popup-field select:focus-visible,
-.popup-button:focus-visible {
+.popup-button:focus-visible,
+.reader-advanced summary:focus-visible,
+#comparison-heading:focus-visible {
   outline: 2px solid #0f62fe;
   outline-offset: -2px;
+}
+
+.reader-advanced {
+  margin-top: 16px;
+}
+
+.reader-advanced summary {
+  cursor: pointer;
 }
 
 fieldset {

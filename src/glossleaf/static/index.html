@@ -91,41 +91,43 @@
               <small>Separate words with commas.</small>
             </label>
           </fieldset>
-          <fieldset id="advanced-settings">
-            <legend class="popup-section-label">Advanced hints</legend>
-            <label class="popup-field">
-              <input
-                id="advanced-enabled"
-                name="advanced-enabled"
-                type="checkbox"
-                disabled
-              />
-              I agree to send eligible passages to the selected configured route.
-            </label>
-            <label class="popup-field"
-              >Provider route
-              <select id="advanced-provider" name="advanced-provider">
-                <option value="">Loading routes</option>
-              </select>
-            </label>
-            <label id="advanced-model-field" class="popup-field" hidden
-              >LM Studio model
-              <select id="advanced-model" name="advanced-model">
-                <option value="">Checking local models</option>
-              </select>
-              <small id="advanced-model-help"></small>
-              <button id="advanced-model-retry" type="button" hidden>
-                Retry local models
-              </button>
-            </label>
-            <label class="popup-field">
-              <input id="colloquialisms" name="colloquialisms" type="checkbox" />
-              Also discover eligible colloquial expressions.
-            </label>
-            <small id="advanced-help"
-              >Checking configured Advanced routes on this computer.</small
-            >
-          </fieldset>
+          <details class="reader-advanced">
+            <summary class="popup-section-label">Advanced hints</summary>
+            <fieldset id="advanced-settings" aria-label="Advanced hints">
+              <label class="popup-field">
+                <input
+                  id="advanced-enabled"
+                  name="advanced-enabled"
+                  type="checkbox"
+                  disabled
+                />
+                I agree to send eligible passages to the selected configured route.
+              </label>
+              <label class="popup-field"
+                >Provider route
+                <select id="advanced-provider" name="advanced-provider">
+                  <option value="">Loading routes</option>
+                </select>
+              </label>
+              <label id="advanced-model-field" class="popup-field" hidden
+                >LM Studio model
+                <select id="advanced-model" name="advanced-model">
+                  <option value="">Checking local models</option>
+                </select>
+                <small id="advanced-model-help"></small>
+                <button id="advanced-model-retry" type="button" hidden>
+                  Retry local models
+                </button>
+              </label>
+              <label class="popup-field">
+                <input id="colloquialisms" name="colloquialisms" type="checkbox" />
+                Also discover eligible colloquial expressions.
+              </label>
+              <small id="advanced-help"
+                >Checking configured Advanced routes on this computer.</small
+              >
+            </fieldset>
+          </details>
           <p class="popup-help">
             Hints are baked into the EPUB. This preview shows the selection and
             formatting, then your reader controls its final display.
@@ -138,7 +140,9 @@
           aria-labelledby="comparison-heading"
         >
           <div class="section-title">
-            <h2 id="comparison-heading" class="popup-section-label">Compare</h2>
+            <h2 id="comparison-heading" class="popup-section-label" tabindex="-1">
+              Compare
+            </h2>
             <span id="hint-count"></span>
           </div>
           <article>
@@ -162,7 +166,13 @@
           >
             Generate and download EPUB
           </button>
-          <button id="retry" class="popup-button" type="button" hidden>
+          <button
+            id="retry"
+            class="popup-button"
+            type="button"
+            aria-describedby="status"
+            hidden
+          >
             Try again
           </button>
           <p id="status" class="popup-status" role="status" aria-live="polite">

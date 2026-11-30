@@ -44,15 +44,31 @@ describe("shipped document", () => {
     }
   });
 
-  it("keeps hidden actions out of the layout", async () => {
+  it("starts with Advanced inside a closed native disclosure", async () => {
+    const documentText = await readFile("src/glossleaf/static/index.html", "utf8");
+    document.body.innerHTML = documentText;
+    const advanced = document.querySelector("details:has(#advanced-settings)");
+    expect(advanced).not.toBeNull();
+    expect(advanced.open).toBe(false);
+    expect(advanced.firstElementChild.tagName).toBe("SUMMARY");
+    expect(advanced.firstElementChild.textContent).toBe("Advanced hints");
+  });
+
+  it("keeps hidden actions, fields, and comparison out of the layout", async () => {
     const styles = await readFile("src/glossleaf/static/reader.css", "utf8");
     const style = document.createElement("style");
     style.textContent = styles;
     document.head.append(style);
-    const action = document.createElement("button");
-    action.className = "popup-button";
-    action.hidden = true;
-    document.body.append(action);
-    expect(getComputedStyle(action).display).toBe("none");
+    for (const [tag, className] of [
+      ["button", "popup-button"],
+      ["label", "popup-field"],
+      ["section", "reader-comparison"],
+    ]) {
+      const element = document.createElement(tag);
+      element.className = className;
+      element.hidden = true;
+      document.body.append(element);
+      expect(getComputedStyle(element).display, className).toBe("none");
+    }
   });
 });

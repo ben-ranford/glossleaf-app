@@ -34,10 +34,10 @@ runtime resources. Do not separate `browser`, `cli`, and `resources`.
 
 Linux archives are built and tested on Ubuntu 22.04, which has glibc 2.35.
 Use them on Ubuntu 22.04 or another Linux system with glibc 2.35 or later.
-The initial portable archives are unsigned and are not notarized. macOS and
-Windows can show a security prompt. Do not bypass operating-system security
-checks. Verify the release checksum and use a signed release when one is
-available, or contact the release maintainer if the prompt blocks launch.
+The portable archives are unsigned. The macOS archives have no notarization
+ticket. If an operating-system security prompt blocks launch, use the Docker
+or Homebrew instructions. Verify archive downloads against the release
+checksums.
 
 ### Container image
 
@@ -87,17 +87,20 @@ Use Python 3.11 and put the `epubcheck` executable on your PATH. Check it with `
 
 ## Use the local web interface
 
-Run `glossleaf-web` and open the address it prints. Choose **Try the sample** or select a DRM-free English EPUB. Pick the density and hint placement, then compare the passage. Generate the annotated copy to download it after EPUBCheck passes. Keep the original book for future conversions.
+Run `glossleaf-web` and open the address it prints. Choose **Try the Glossleaf sample** or select a DRM-free English EPUB. The preview uses the local dictionary by default. Compare the passage and select **Generate and download EPUB**. Save the validated copy under a new name.
 
 The preview uses the same word selections as the download. Line breaks and spacing depend on your reading software. See [running the web interface](docs/web.md) for local network access and temporary file limits.
 
-Choose **Provider route** and **Target language** independently. To use model-generated hints, configure a provider and check the consent box. The LM Studio route lists available models. Click **Use Advanced hints** to send eligible passages to the selected server.
+Open **Advanced hints** to choose a provider route. Choose **Target language** in the reading settings. To use model-generated hints, configure a provider and check the consent box. The LM Studio route lists available models. Select **Use Advanced hints** to send eligible passages to the selected server.
 
 ## Annotate a book
 
 ```sh
 glossleaf annotate book.epub --output book.annotated.epub --profile profiles/reader.toml
 ```
+
+Glossleaf 1.0 accepts saved profiles with schema versions 1, 2 and 3. Use
+your existing profile file with `--profile`.
 
 Leave out `--profile` for sparse, above-word hints. Use `profiles/reader-beside.toml` for inline hints. Set `density` and `known_words` in a copy of either profile. Use `profiles/reader-level-a1.toml` as a schema 2 example. It adds a `reading_level` from A1 to C2 while keeping level, density and placement separate. Levelled profiles use the CEFR-J A1–B2 and Octanove C1–C2 word lists, plus Glossleaf’s context-specific words and phrases. A B1 profile considers B2, C1 and C2 vocabulary. See [vocabulary data](docs/data.md).
 

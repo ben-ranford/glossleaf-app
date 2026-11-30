@@ -2,15 +2,15 @@
 
 Glossleaf can annotate new Chaptarr EPUB imports with its offline dictionary.
 It writes a new EPUB to a separate output tree. It never changes, replaces, or
-uploads the Chaptarr source file. This first integration handles new EPUB
-imports only; upgrades and non-EPUB media are ignored.
+uploads the Chaptarr source file. Glossleaf handles new EPUB imports and
+ignores Chaptarr upgrade events and non-EPUB media.
 
 The receiver is for a trusted, private Docker network. Do not publish its port
 to a host or the internet.
 
 ## Run with Docker Compose
 
-Use `ghcr.io/ben-ranford/glossleaf:0.3.0` for Linux AMD64 or ARM64. Add the
+Use `ghcr.io/ben-ranford/glossleaf:1.0.0` for Linux AMD64 or ARM64. Add the
 receiver service and the `books-internal` network to your Chaptarr Compose
 project. Set `GLOSSLEAF_CHAPTARR_PASSWORD` to a strong printable ASCII password
 in a private `.env` file or export it in the shell that runs Compose. Keep the
@@ -24,7 +24,7 @@ Mount a separate writable directory for annotated copies. Set `PUID` and
 ```yaml
 services:
   glossleaf-chaptarr:
-    image: ghcr.io/ben-ranford/glossleaf:0.3.0
+    image: ghcr.io/ben-ranford/glossleaf:1.0.0
     user: "${PUID:?Set PUID}:${PGID:?Set PGID}"
     command:
       - glossleaf-chaptarr
@@ -98,6 +98,21 @@ Wait for `glossleaf-chaptarr` to report `healthy` before you configure the webho
 To test a local Glossleaf build, run `docker build -t glossleaf:local .` from
 the Glossleaf checkout. Set `image: glossleaf:local` in the receiver service,
 then run the same Compose commands from the Chaptarr project.
+
+## Update an existing receiver
+
+Keep your existing library and output mounts, profile, webhook and password.
+Change the Glossleaf image tag to `1.0.0`, then run these commands from
+the Chaptarr Compose project.
+
+```sh
+docker compose pull glossleaf-chaptarr
+docker compose up -d glossleaf-chaptarr
+docker compose ps glossleaf-chaptarr
+```
+
+When the receiver reports `healthy`, use **Test** in Chaptarr. If Chaptarr
+sends an import again, Glossleaf skips EPUBs already in the output directory.
 
 ## Connect Chaptarr
 

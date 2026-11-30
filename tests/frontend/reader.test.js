@@ -75,6 +75,7 @@ describe("reader page", () => {
     expect(document.querySelector("ruby")?.textContent).toBe("swirlround water motion");
     expect(document.querySelector("rt")?.textContent).toBe("round water motion");
     expect(document.querySelector("#export").hidden).toBe(false);
+    expect(document.activeElement).toBe(document.querySelector("#comparison-heading"));
   });
 
   it("renders beside hints and does not offer empty-plan output", async () => {
@@ -101,11 +102,63 @@ describe("reader page", () => {
     expect(document.querySelector("#export").hidden).toBe(true);
     expect(document.querySelector("#comparison").hidden).toBe(true);
     expect(document.querySelector("#status").textContent).toContain("higher density");
-    document.querySelector("#settings").dispatchEvent(new Event("change"));
+    const density = document.querySelector("#density");
+    expect(document.activeElement).toBe(density);
+    density.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
+    expect(document.activeElement).toBe(density);
     expect(document.querySelector(".glossleaf-hint")?.textContent).toBe(
       " (round water motion)",
     );
+  });
+
+  it("leaves focus where the reader navigated during a delayed source preview", async () => {
+    let finishPreview;
+    const pending = new Promise((resolve) => {
+      finishPreview = resolve;
+    });
+    await load([response({ id: "sample" }), pending]);
+    const sample = document.querySelector("#sample");
+    sample.focus();
+    chooseSample();
+    await settle();
+    const advancedSummary = document.querySelector("summary");
+    advancedSummary.focus();
+
+    finishPreview(
+      response({
+        before: "A swirl",
+        after: [{ text: "swirl", hint: "round water motion" }],
+        count: 1,
+        revision: "one",
+      }),
+    );
+    await settle();
+    expect(document.querySelector("#comparison").hidden).toBe(false);
+    expect(document.activeElement).toBe(advancedSummary);
+  });
+
+  it("focuses a source preview after an explicit retry", async () => {
+    await load([
+      response({ id: "sample" }),
+      response({ error: "Preview unavailable." }, 503),
+      response({
+        before: "A swirl",
+        after: [{ text: "swirl", hint: "round water motion" }],
+        count: 1,
+        revision: "one",
+      }),
+    ]);
+    chooseSample();
+    await settle();
+    const retry = document.querySelector("#retry");
+    expect(document.activeElement).toBe(retry);
+    expect(document.querySelector("#export").hidden).toBe(true);
+
+    retry.click();
+    await settle();
+    expect(document.activeElement).toBe(document.querySelector("#comparison-heading"));
+    expect(document.querySelector("#export").hidden).toBe(false);
   });
 
   it("loads the shared catalogue and keeps a target language for definitions", async () => {
@@ -769,6 +822,7 @@ describe("reader page", () => {
       "Validation failed",
     );
     expect(document.querySelector("#retry").hidden).toBe(false);
+    expect(document.activeElement).toBe(document.querySelector("#retry"));
   });
 
   it("uses plural preview status for more than one hint", async () => {
@@ -802,11 +856,22 @@ describe("reader page", () => {
     expect(document.querySelector("#status").textContent).toContain("could not finish");
   });
 
-  it("retries a rejected file through its saved action", async () => {
+  it("retries a rejected replacement without revealing the previous export", async () => {
     await load([
+      response({ id: "sample" }),
+      response({
+        before: "A",
+        after: [{ text: "A", hint: "letter" }],
+        count: 1,
+        revision: "one",
+      }),
+      new Response(null, { status: 204 }),
       response({ error: "Choose a supported EPUB." }, 422),
       response({ error: "Choose a supported EPUB." }, 422),
     ]);
+    chooseSample();
+    await settle();
+    expect(document.querySelector("#export").hidden).toBe(false);
     const file = new File(["bad"], "bad.epub", {
       type: "application/epub+zip",
     });
@@ -815,9 +880,13 @@ describe("reader page", () => {
     });
     document.querySelector("#book").dispatchEvent(new Event("change"));
     await settle();
+    expect(document.activeElement).toBe(document.querySelector("#retry"));
+    expect(document.querySelector("#export").hidden).toBe(true);
     document.querySelector("#retry").click();
     await settle();
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/books")).toHaveLength(2);
+    expect(document.querySelector("#comparison").hidden).toBe(true);
+    expect(document.querySelector("#export").hidden).toBe(true);
   });
 
   it("tracks drag state and ignores duplicate actions while busy", async () => {

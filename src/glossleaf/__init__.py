@@ -3,7 +3,7 @@
 from .locales import Locale, locale_for, locales, lookup_translation
 from .selection import DATA_VERSION, Hint, Profile, Selector, load_profile
 
-__version__ = "0.3.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "Hint",
