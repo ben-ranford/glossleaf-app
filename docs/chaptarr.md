@@ -8,33 +8,24 @@ imports only; upgrades and non-EPUB media are ignored.
 The receiver is for a trusted, private Docker network. Do not publish its port
 to a host or the internet.
 
-## Build and run
+## Run with Docker Compose
 
-Build the image from a Glossleaf checkout:
+Use `ghcr.io/ben-ranford/glossleaf:0.3.0` for Linux AMD64 or ARM64. Add the
+receiver service and the `books-internal` network to your Chaptarr Compose
+project. Set `GLOSSLEAF_CHAPTARR_PASSWORD` to a strong printable ASCII password
+in a private `.env` file or export it in the shell that runs Compose. Keep the
+password out of version control.
 
-```sh
-docker build -t glossleaf:local .
-```
-
-Add this service to the same Compose project as Chaptarr, or attach an existing
-Chaptarr service to the `books-internal` network. Put a strong printable-ASCII
-webhook password in a private `.env` file or export it in the shell that runs
-Compose; do not commit that file.
-
-```sh
-printf 'GLOSSLEAF_CHAPTARR_PASSWORD=%s\n' "replace-with-a-private-secret" >> .env
-```
-
-Use the same host library directory that Chaptarr exposes as `/ebooks`, but
-mount it read-only in the Glossleaf receiver. Mount a different, writable
-directory for annotated copies. Set `PUID` and `PGID` to a host user that can
-write the output directory. The input does not need write permission.
+Replace the example host paths with your library and output paths. Mount the
+same host library that Chaptarr exposes as `/ebooks` read-only in the receiver.
+Mount a separate writable directory for annotated copies. Set `PUID` and
+`PGID` to a host user that can read the library and write the output directory.
 
 ```yaml
 services:
   glossleaf-chaptarr:
-    image: glossleaf:local
-    user: "${PUID}:${PGID}"
+    image: ghcr.io/ben-ranford/glossleaf:0.3.0
+    user: "${PUID:?Set PUID}:${PGID:?Set PGID}"
     command:
       - glossleaf-chaptarr
       - --container
@@ -74,22 +65,39 @@ networks:
     internal: true
 ```
 
-This overrides the image's normal browser command and its port-8765 health
-check. The receiver listens on port 8766 and reports health at `GET /health`.
-Do not add a `ports:` entry: Chaptarr reaches the receiver by its service name
-on `books-internal`.
+Add `books-internal` to the existing Chaptarr service. Keep its current
+networks so Chaptarr can still reach its indexers and download clients. If
+Chaptarr uses the implicit default network, list `default` explicitly when
+you add `books-internal`.
+
+```yaml
+services:
+  chaptarr:
+    networks:
+      - default
+      - books-internal
+```
+
+Keep the Glossleaf receiver on `books-internal` only. Chaptarr reaches the
+receiver by its service name on that network. Do not add a `ports:` entry.
+The receiver listens on port 8766 and reports readiness at `GET /health`.
 
 Create the output directory first and make it writable by `PUID:PGID`. For
 example, on Linux:
 
 ```sh
-install -d -m 0750 -o "$(id -u)" -g "$(id -g)" /srv/glossleaf/annotated
-PUID="$(id -u)" PGID="$(id -g)" docker compose up -d glossleaf-chaptarr
+export PUID="$(id -u)" PGID="$(id -g)"
+sudo install -d -m 0750 -o "$PUID" -g "$PGID" /srv/glossleaf/annotated
+docker compose up -d chaptarr glossleaf-chaptarr
+docker compose ps glossleaf-chaptarr
 ```
 
-Keep the input and output directories separate. The receiver rejects unsafe
-paths, but dedicated mounts and ordinary host file permissions remain the
-operator's protection boundary.
+If your Chaptarr service has a different name, use that name in the command.
+Wait for `glossleaf-chaptarr` to report `healthy` before you configure the webhook.
+
+To test a local Glossleaf build, run `docker build -t glossleaf:local .` from
+the Glossleaf checkout. Set `image: glossleaf:local` in the receiver service,
+then run the same Compose commands from the Chaptarr project.
 
 ## Connect Chaptarr
 
@@ -107,13 +115,13 @@ add a **Webhook**, and configure:
 | On Upgrade | Disabled |
 
 Save the webhook and use **Test**. A successful Test checks authenticated
-connectivity only; it has no EPUB file and does not make an annotated copy.
+connectivity. It does not send an EPUB or make an annotated copy.
 Chaptarr can warn that this private receiver URL is not public. Acknowledge that
 warning only when the URL is the trusted receiver on `books-internal`; do not
 disable Chaptarr's address safeguards.
-Ensure the Chaptarr container also joins `books-internal` and that its imported
-book paths use the `/ebooks` prefix. Change `GLOSSLEAF_CHAPTARR_PATH_PREFIX`
-only when Chaptarr reports a different container path.
+Make sure the imported book paths use the `/ebooks` prefix. If Chaptarr uses
+a different library path inside its container, set
+`GLOSSLEAF_CHAPTARR_PATH_PREFIX` to that path.
 
 ## Results and retries
 

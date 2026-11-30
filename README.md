@@ -225,6 +225,8 @@ Fixed-layout books, scripted chapters and books with encrypted content are unsup
 
 ## Contribute
 
+See the [release roadmap](docs/roadmap.md) for milestones and release checks.
+
 Install Python 3.11, uv, Java and EPUBCheck. From the repository root run:
 
 ```sh
