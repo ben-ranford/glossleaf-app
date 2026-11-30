@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # XML fixture strings retain their source shape, which exceeds the code line limit.
 # ruff: noqa: E501
+import os
 import stat
 import zlib
 from pathlib import Path
@@ -77,6 +78,21 @@ def test_reads_source_order_and_xhtml_spine(tmp_path: Path) -> None:
     ]
     assert book.package_path == "OEBPS/book.opf"
     assert book.chapters == ("OEBPS/text/chapter.xhtml",)
+    assert book.entries["mimetype"].info.compress_type == ZIP_STORED
+
+
+def test_reads_an_equivalent_directory_epub_bundle(tmp_path: Path) -> None:
+    archive_path = tmp_path / "source.epub"
+    bundle_path = tmp_path / "source"
+    make_epub(archive_path)
+    with ZipFile(archive_path) as archive:
+        archive.extractall(bundle_path)
+
+    book = Book.read(bundle_path)
+
+    assert book.package_path == "OEBPS/book.opf"
+    assert book.chapters == ("OEBPS/text/chapter.xhtml",)
+    assert list(book.entries)[:2] == ["mimetype", CONTAINER_PATH]
     assert book.entries["mimetype"].info.compress_type == ZIP_STORED
 
 
@@ -574,3 +590,16 @@ def test_ignores_directory_entries_and_safe_xhtml_attributes(tmp_path: Path) -> 
 
 def test_parse_xml_is_available_for_package_edits() -> None:
     assert parse_xml(b"<package/>", entry_name="book.opf").tag == "package"
+
+
+def test_rejects_epub_bundle_file_modified_after_inspection(tmp_path: Path) -> None:
+    member = tmp_path / "chapter.xhtml"
+    member.write_text("original")
+    expected = member.stat()
+    member.write_text("changed length")
+    directory_fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(EPUBError, match="member changed during reading"):
+            archive_module._read_bundle_file(directory_fd, member.name, expected)
+    finally:
+        os.close(directory_fd)

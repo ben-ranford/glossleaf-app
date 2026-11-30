@@ -4,11 +4,13 @@ from pathlib import Path
 import pytest
 
 from glossleaf.selection import (
+    AdvancedSettings,
     Profile,
     Selector,
     _default_frequency,
     _LexiconEntry,
     load_profile,
+    profile_from_settings,
 )
 
 
@@ -390,3 +392,34 @@ def test_difficulty_data_is_estimated_and_covers_each_level() -> None:
         "C2",
     }
     assert {entry["rating"] for entry in entries} == {"estimated"}
+
+
+def test_rejects_malformed_advanced_profile_settings() -> None:
+    with pytest.raises(ValueError, match="schema_version = 3"):
+        Profile(schema_version=2, reading_level="A1", advanced=AdvancedSettings())
+    with pytest.raises(ValueError, match="must be an object"):
+        profile_from_settings({"advanced": []})
+    with pytest.raises(ValueError, match="must be booleans"):
+        profile_from_settings({"advanced": {"enabled": 1}})
+    with pytest.raises(ValueError, match="limits must be positive"):
+        AdvancedSettings(cost_limit_nanodollars=0)
+    with pytest.raises(ValueError, match="advanced provider"):
+        profile_from_settings({"advanced": {"provider": []}})
+
+
+def test_ungraded_curated_vocab_is_excluded_from_level_selection() -> None:
+    entry = _LexiconEntry(
+        lemma="example",
+        forms=frozenset({"example"}),
+        context_any=frozenset(),
+        english_hint="sample",
+        status="published",
+        sentence_initial_safe=True,
+        difficulty=None,
+    )
+    selector = Selector(
+        Profile(schema_version=2, reading_level="A1"),
+        frequency=low_frequency,
+        lexicon=(entry,),
+    )
+    assert selector.choose("An example here.") == []

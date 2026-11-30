@@ -8,6 +8,7 @@ import ssl
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from typing import Any, Protocol, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -67,18 +68,46 @@ def _default_opener() -> _Open:
     )
 
 
+def _permitted_host(host: str) -> bool:
+    if host in {"host.docker.internal", "localhost"}:
+        return True
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    if address.is_loopback:
+        return True
+    if isinstance(address, IPv4Address):
+        return any(
+            address in network
+            for network in (
+                IPv4Network("10.0.0.0/8"),
+                IPv4Network("172.16.0.0/12"),
+                IPv4Network("192.168.0.0/16"),
+            )
+        )
+    return isinstance(address, IPv6Address) and address in IPv6Network("fc00::/7")
+
+
 def _local_base_url(value: str) -> str:
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("Use a permitted LM Studio base URL ending in /v1.") from exc
     if (
         parts.scheme not in {"http", "https"}
-        or parts.hostname not in {"127.0.0.1", "::1", "localhost"}
+        or parts.hostname is None
+        or not _permitted_host(parts.hostname)
         or parts.username is not None
         or parts.password is not None
+        or port is None
+        or not 1 <= port <= 65535
         or parts.path.rstrip("/") != "/v1"
         or parts.query
         or parts.fragment
     ):
-        raise ValueError("Use a local LM Studio base URL ending in /v1.")
+        raise ValueError("Use a permitted LM Studio base URL ending in /v1.")
     return f"{parts.scheme}://{parts.netloc}/v1"
 
 

@@ -20,7 +20,7 @@ from glossleaf.archive import Book
 from glossleaf.lmstudio import list_models
 from glossleaf.render import AnnotationPlan, apply_plan, plan_book
 from glossleaf.runtime import validator_command
-from glossleaf.selection import AdvancedSettings, Profile, load_profile
+from glossleaf.selection import PROVIDER_LABELS, AdvancedSettings, Profile, load_profile
 
 
 def _destination(source: Path, output: Path, overwrite: bool) -> None:
@@ -516,9 +516,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     annotate.add_argument(
         "--advanced", action="store_true", help="Opt in to configured Advanced hints."
     )
-    annotate.add_argument(
-        "--advanced-provider", choices=("openrouter", "foundry", "lmstudio")
-    )
+    annotate.add_argument("--advanced-provider", choices=PROVIDER_LABELS)
     annotate.add_argument(
         "--colloquialisms", action="store_true", help="Also find eligible idioms."
     )

@@ -10,6 +10,8 @@ from typing import Any, Literal, Protocol, cast
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
+from glossleaf.book_budget import BookBudget, Reply
+
 MAX_RESPONSE_BYTES = 128 * 1024
 OUTPUT_SCHEMA = {
     "type": "object",
@@ -291,3 +293,25 @@ class ResponsesClient:
             raise
         except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
             raise ProviderError("The provider request failed.") from exc
+
+
+def responses_dispatch(
+    model: str, budget: BookBudget, send: Callable[[bytes, float], ResponsesReply]
+) -> Callable[[dict[str, object]], str]:
+    """Use the common structured-output contract through a budgeted Responses API."""
+    if not model.strip():
+        raise ValueError("Configure a model for this Advanced route.")
+
+    def transport(body: bytes, timeout: float) -> Reply:
+        reply = send(body, timeout)
+        return Reply(reply.text, reply.input_tokens, reply.output_tokens)
+
+    def dispatch(payload: dict[str, object]) -> str:
+        document = request_document(model, budget.limits.output_tokens, payload)
+        # Reasoning controls are model-specific and optional on these routes.
+        del document["reasoning"]
+        body = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+        return budget.send(body, transport)
+
+    setattr(dispatch, "provider_requests", lambda: budget.dispatched)  # noqa: B010
+    return dispatch

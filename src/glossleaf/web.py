@@ -29,9 +29,9 @@ from glossleaf.preview import compare, sample_bytes
 from glossleaf.render import AnnotationPlan, apply_plan, plan_book
 from glossleaf.responses import ProviderError
 from glossleaf.selection import (
+    PROVIDER_LABELS,
     AdvancedSettings,
     Profile,
-    Provider,
     profile_from_settings,
 )
 
@@ -94,13 +94,13 @@ class ReaderServer(ThreadingHTTPServer):
     def configured_providers(self) -> list[dict[str, str]]:
         """Return configured remote routes and the selectable local route."""
         providers = []
-        for identifier, label in (("openrouter", "OpenRouter"), ("foundry", "Foundry")):
+        for identifier, label in PROVIDER_LABELS.items():
+            if identifier == "lmstudio":
+                continue
             profile = Profile(
                 schema_version=3,
                 reading_level="A1",
-                advanced=AdvancedSettings(
-                    enabled=True, provider=cast(Provider, identifier)
-                ),
+                advanced=AdvancedSettings(enabled=True, provider=identifier),
             )
             try:
                 build_provider_dispatch(AnnotationPlan("", profile, ()))
@@ -185,7 +185,20 @@ class ReaderRequest(BaseHTTPRequestHandler):
             )
             return
         if self.path == "/api/providers":
-            self._json(200, {"providers": self.server.configured_providers()})
+            configured = {route["id"] for route in self.server.configured_providers()}
+            self._json(
+                200,
+                {
+                    "providers": [
+                        {
+                            "id": identifier,
+                            "label": label,
+                            "configured": identifier in configured,
+                        }
+                        for identifier, label in PROVIDER_LABELS.items()
+                    ]
+                },
+            )
             return
         if self.path == "/api/lmstudio/models":
             try:

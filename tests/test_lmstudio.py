@@ -37,18 +37,47 @@ PAYLOAD: dict[str, object] = {
     "value",
     [
         "http://example.test/v1",
-        "http://192.168.1.8/v1",
+        "http://8.8.8.8:1234/v1",
+        "http://169.254.169.254:1234/v1",
+        "http://0.0.0.0:1234/v1",
+        "http://[::]:1234/v1",
+        "http://[fe80::1]:1234/v1",
         "ftp://127.0.0.1/v1",
         "http://user@127.0.0.1/v1",
         "http://127.0.0.1/other",
+        "http://127.0.0.1/v1",
+        "http://127.0.0.1:0/v1",
+        "http://127.0.0.1:65536/v1",
         "http://127.0.0.1/v1?x=1",
         "http://127.0.0.1/v1#x",
         "http://127.0.0.1/v1/ ",
     ],
 )
-def test_requires_an_unambiguous_loopback_base_url(value: str) -> None:
-    with pytest.raises(ValueError, match="local LM Studio"):
+def test_rejects_an_unpermitted_lmstudio_base_url(value: str) -> None:
+    with pytest.raises(ValueError, match="permitted LM Studio"):
         _local_base_url(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("http://localhost:1234/v1", "http://localhost:1234/v1"),
+        ("http://127.0.0.1:1234/v1", "http://127.0.0.1:1234/v1"),
+        ("http://[::1]:1234/v1", "http://[::1]:1234/v1"),
+        ("http://10.1.2.3:1234/v1", "http://10.1.2.3:1234/v1"),
+        ("http://172.16.2.3:1234/v1", "http://172.16.2.3:1234/v1"),
+        ("http://192.168.2.3:1234/v1", "http://192.168.2.3:1234/v1"),
+        ("http://[fd12:3456::1]:1234/v1", "http://[fd12:3456::1]:1234/v1"),
+        (
+            "http://host.docker.internal:1234/v1",
+            "http://host.docker.internal:1234/v1",
+        ),
+    ],
+)
+def test_accepts_loopback_private_and_docker_lmstudio_endpoints(
+    value: str, expected: str
+) -> None:
+    assert _local_base_url(value) == expected
 
 
 def test_config_uses_env_and_hides_the_optional_token(
@@ -291,6 +320,30 @@ def test_lists_models_without_requiring_a_selected_model(
     assert seen["url"] == "http://127.0.0.1:1234/v1/models"
     assert seen["headers"]["Authorization"] == "Bearer private-token"
     assert seen["timeout"] == 10
+
+
+def test_discovery_and_chat_use_the_same_permitted_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_url = "http://host.docker.internal:1234/v1"
+    monkeypatch.setenv("GLOSSLEAF_LMSTUDIO_BASE_URL", base_url)
+    seen: list[str] = []
+
+    def discover(request: Request, timeout: float) -> Response:
+        seen.append(request.full_url)
+        assert timeout == 10
+        return Response(b'{"data":[{"id":"chat-model"}]}')
+
+    def chat(request: Request, timeout: float) -> Response:
+        seen.append(request.full_url)
+        assert timeout > 0
+        return Response(complete())
+
+    assert list_models(opener=discover) == ("chat-model",)
+    LMStudio(
+        LMStudioConfig.from_environment("chat-model"), opener=chat
+    ).budgeted_dispatch(budget())(PAYLOAD)
+    assert seen == [f"{base_url}/models", f"{base_url}/chat/completions"]
 
 
 @pytest.mark.parametrize(

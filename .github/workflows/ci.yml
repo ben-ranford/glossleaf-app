@@ -50,3 +50,134 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: uv sync --frozen --all-groups
       - run: make ci
+
+  platform-e2e:
+    name: Platform E2E (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+            webkit: true
+          - target: darwin-amd64
+            runner: macos-15-intel
+            webkit: false
+          - target: windows-amd64
+            runner: windows-2022
+            webkit: false
+          - target: linux-amd64
+            runner: ubuntu-22.04
+            webkit: false
+          - target: linux-arm64
+            runner: ubuntu-22.04-arm
+            webkit: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: "0.6.10"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: "24.15.0"
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install pinned EPUBCheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/epubcheck.zip"
+          root="$RUNNER_TEMP/epubcheck"
+          curl --fail --location --retry 3 --output "$archive" \
+            https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip
+          actual="$(python -c 'from hashlib import sha256; from pathlib import Path; import sys; print(sha256(Path(sys.argv[1]).read_bytes()).hexdigest())' "$archive")"
+          test "$actual" = "33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c"
+          python -m zipfile -e "$archive" "$root"
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/epubcheck" <<'EOF'
+          #!/usr/bin/env bash
+          exec java -jar "$RUNNER_TEMP/epubcheck/epubcheck-5.4.0/epubcheck.jar" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/epubcheck"
+          printf '@echo off\r\njava -jar "%s/epubcheck/epubcheck-5.4.0/epubcheck.jar" %%*\r\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/bin/epubcheck.cmd"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "GLOSSLEAF_EPUBCHECK_PATH=$RUNNER_TEMP/bin/epubcheck.cmd" >> "$GITHUB_ENV"
+          else
+            echo "GLOSSLEAF_EPUBCHECK_PATH=$RUNNER_TEMP/bin/epubcheck" >> "$GITHUB_ENV"
+          fi
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/epubcheck" --version
+      - name: Build distributable wheel
+        run: uv build --wheel
+      - name: Install pinned browser test runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm install --ignore-scripts --no-save --package-lock=false playwright@1.58.1
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            npx playwright install --with-deps chromium
+          else
+            npx playwright install chromium
+          fi
+      - name: Run installed CLI and Chromium browser E2E
+        shell: bash
+        run: python scripts/e2e_install.py dist/*.whl --engine chromium
+      - name: Install WebKit browser
+        if: matrix.webkit
+        shell: bash
+        run: npx playwright install webkit
+      - name: Run installed WebKit browser E2E
+        if: matrix.webkit
+        shell: bash
+        run: python scripts/e2e_install.py dist/*.whl --engine webkit
+
+  docker-e2e:
+    name: Docker E2E (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            runner: ubuntu-22.04
+          - target: linux-arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.11"
+      - name: Build Alpine distribution image
+        shell: bash
+        run: docker build --tag glossleaf-e2e:${{ github.sha }} .
+      - name: Run Alpine Docker E2E
+        shell: bash
+        run: python scripts/e2e_docker.py glossleaf-e2e:${{ github.sha }}
+
+  pr-verification:
+    name: PR verification
+    if: always()
+    needs: [quality, platform-e2e, docker-e2e]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Fail when a required verification job fails
+        if: ${{ needs.quality.result != 'success' || needs.platform-e2e.result != 'success' || needs.docker-e2e.result != 'success' }}
+        shell: bash
+        run: exit 1
+      - name: Confirm all required verification jobs passed
+        shell: bash
+        run: echo "All required verification jobs passed."

@@ -30,8 +30,8 @@ but always renders English hints.
 
 ## Optional Advanced hints
 
-Advanced hints are off by default. Start the local server in LM Studio on the
-computer running Glossleaf. Make a chat model available, then open
+Advanced hints are off by default. Start the LM Studio server on the same
+computer or a trusted computer on your network. Make a chat model available, then open
 `glossleaf-web`. When **LM Studio** is the selected provider, the reader lists
 its models at startup, even before you choose a book. Switching to **LM Studio**
 also loads the list.
@@ -41,11 +41,11 @@ Click **Use Advanced hints** to send eligible short passages to that model.
 If the model list is empty, load a chat model and retry. If the reader cannot
 reach the server, check its address and authentication, then retry.
 
-The default server address is `http://127.0.0.1:1234/v1`. Set
-`GLOSSLEAF_LMSTUDIO_BASE_URL` to use another loopback address or port. If LM
+For a native install the default address is `http://127.0.0.1:1234/v1`. Set
+`GLOSSLEAF_LMSTUDIO_BASE_URL` to use a private LAN IP address or another port. If LM
 Studio requires a token, set `LM_API_TOKEN` before starting `glossleaf-web`.
-Model discovery sends a request for IDs. OpenRouter and Foundry send passages
-to the selected remote service when you click **Use Advanced hints**.
+Model discovery sends a request for IDs. Glossleaf sends eligible passages
+to the selected server when you click **Use Advanced hints**.
 
 Advanced mode can discover eligible colloquial expressions when the local plan
 has no hint. Its request budget and route are retained for the temporary book
@@ -54,6 +54,35 @@ open the book again. Generate the EPUB only after the Advanced
 preview finishes.
 
 If the preview finds zero hints, try a higher density or a different book. The starter dictionary covers a limited set of English words and senses. A book with DRM, a fixed layout or an unsupported language needs a different source edition. If validation fails, the interface shows an error. After a job expires, select the source file again.
+
+### LM Studio from Docker
+
+On the computer running LM Studio, start its server and enable **Serve on
+Local Network** if you connect across the network or use Docker Engine on Linux.
+Load a chat model. Use a trusted network and set an API token when the server
+supports authentication.
+
+Docker Desktop exposes the host as `host.docker.internal`. Pass the address
+explicitly to use it with any Glossleaf image that supports Docker networking.
+
+```sh
+docker run --rm -p 127.0.0.1:8765:8765 \
+  -e GLOSSLEAF_LMSTUDIO_BASE_URL=http://host.docker.internal:1234/v1 \
+  -e LM_API_TOKEN \
+  ghcr.io/ben-ranford/glossleaf:latest
+```
+
+With Docker Engine on Linux, add
+`--add-host=host.docker.internal:host-gateway` before the image name.
+LM Studio must listen on an address reachable from the container. Leave
+`LM_API_TOKEN` unset for a server that uses no token.
+
+If LM Studio runs on a different computer, replace `host.docker.internal` with
+that computer's private IP. If LM Studio runs in a separate container, publish
+its API port to the Docker host and use the same host address, or attach both
+containers to the same Docker network and set the URL to the LM Studio
+container's private IP. Select **LM Studio** in Glossleaf and check that the
+model list loads before you start Advanced hints.
 
 ## Temporary files
 

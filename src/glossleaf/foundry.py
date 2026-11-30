@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import urlsplit
 
-from glossleaf.book_budget import BookBudget, Reply
-from glossleaf.responses import ResponsesClient, ResponsesReply, request_document
+from glossleaf.book_budget import BookBudget
+from glossleaf.responses import ResponsesClient, ResponsesReply, responses_dispatch
 
 
 @dataclass(frozen=True)
@@ -46,14 +45,20 @@ class FoundryConfig:
         object.__setattr__(self, "responses_url", self._response_endpoint())
 
     @classmethod
-    def from_environment(cls) -> FoundryConfig:
-        key = os.environ.get("AZURE_OPENAI_API_KEY", "")
-        bearer = os.environ.get("AZURE_OPENAI_ACCESS_TOKEN", "")
+    def from_environment(cls, *, azure_openai: bool = False) -> FoundryConfig:
+        prefix = "GLOSSLEAF_AZUREOPENAI" if azure_openai else "AZURE_OPENAI"
+        deployment = (
+            "GLOSSLEAF_AZUREOPENAI_DEPLOYMENT"
+            if azure_openai
+            else "GLOSSLEAF_AZURE_DEPLOYMENT"
+        )
+        key = os.environ.get(f"{prefix}_API_KEY", "")
+        bearer = os.environ.get(f"{prefix}_ACCESS_TOKEN", "")
         if key and bearer:
-            raise ValueError("Configure one Foundry authentication method.")
+            raise ValueError("Configure one Azure authentication method.")
         return cls(
-            os.environ.get("AZURE_OPENAI_ENDPOINT", ""),
-            os.environ.get("GLOSSLEAF_AZURE_DEPLOYMENT", ""),
+            os.environ.get(f"{prefix}_ENDPOINT", ""),
+            os.environ.get(deployment, ""),
             key or bearer,
             "api-key" if key else "bearer",
         )
@@ -80,18 +85,4 @@ class AzureFoundry:
     def budgeted_dispatch(
         self, budget: BookBudget
     ) -> Callable[[dict[str, object]], str]:
-        def transport(body: bytes, timeout: float) -> Reply:
-            reply = self._send(body, timeout)
-            return Reply(reply.text, reply.input_tokens, reply.output_tokens)
-
-        def dispatch(payload: dict[str, object]) -> str:
-            document = request_document(
-                self.config.deployment, budget.limits.output_tokens, payload
-            )
-            body = json.dumps(
-                document, ensure_ascii=False, separators=(",", ":")
-            ).encode()
-            return budget.send(body, transport)
-
-        setattr(dispatch, "provider_requests", lambda: budget.dispatched)  # noqa: B010
-        return dispatch
+        return responses_dispatch(self.config.deployment, budget, self._send)

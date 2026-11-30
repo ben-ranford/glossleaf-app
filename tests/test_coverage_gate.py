@@ -5,7 +5,9 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 
 
-def run_gate(xml: Path, minimum: str) -> subprocess.CompletedProcess[str]:
+def run_gate(
+    xml: Path, source_root: Path, minimum: str = "98"
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable,
@@ -13,6 +15,8 @@ def run_gate(xml: Path, minimum: str) -> subprocess.CompletedProcess[str]:
             str(xml),
             "--minimum",
             minimum,
+            "--source-root",
+            str(source_root),
         ],
         cwd=ROOT,
         check=False,
@@ -21,59 +25,138 @@ def run_gate(xml: Path, minimum: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_package_gate_accepts_full_line_and_branch_coverage(tmp_path: Path) -> None:
-    report = tmp_path / "coverage.xml"
-    report.write_text(
-        '<coverage><packages><package name="src.glossleaf">'
-        '<classes><class><lines><line number="1" hits="1" branch="true" '
-        'condition-coverage="100% (2/2)" /></lines></class></classes>'
-        "</package></packages></coverage>"
-    )
-    assert run_gate(report, "98").returncode == 0
+def make_source_root(tmp_path: Path, *modules: str) -> Path:
+    source_root = tmp_path / "src"
+    for module in modules:
+        path = source_root / module
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    return source_root
 
 
-def test_package_gate_rejects_low_branch_coverage(tmp_path: Path) -> None:
+def xml_for(*classes: str) -> str:
+    return (
+        '<coverage><packages><package name="glossleaf"><classes>'
+        + "".join(classes)
+        + "</classes></package></packages></coverage>"
+    )
+
+
+def test_module_gate_accepts_line_and_branch_coverage_strictly_above_floor(
+    tmp_path: Path,
+) -> None:
+    source_root = make_source_root(tmp_path, "glossleaf/__init__.py")
     report = tmp_path / "coverage.xml"
     report.write_text(
-        '<coverage><packages><package name="src.glossleaf">'
-        '<classes><class><lines><line number="1" hits="1" branch="true" '
-        'condition-coverage="50% (1/2)" /></lines></class></classes>'
-        "</package></packages></coverage>"
+        xml_for(
+            '<class filename="glossleaf/__init__.py"><lines>'
+            '<line number="1" hits="1" branch="true" '
+            'condition-coverage="99% (99/100)" />'
+            "</lines></class>"
+        )
     )
-    result = run_gate(report, "98")
+    assert run_gate(report, source_root).returncode == 0
+
+
+def test_module_gate_rejects_coverage_exactly_at_floor(tmp_path: Path) -> None:
+    source_root = make_source_root(tmp_path, "glossleaf/__init__.py")
+    report = tmp_path / "coverage.xml"
+    report.write_text(
+        xml_for(
+            '<class filename="glossleaf/__init__.py"><lines>'
+            '<line number="1" hits="1" branch="true" '
+            'condition-coverage="98% (49/50)" />'
+            "</lines></class>"
+        )
+    )
+    result = run_gate(report, source_root)
+    assert result.returncode == 1
+    assert "branch 98.00%" in result.stdout
+    assert "must be > 98%" in result.stdout
+
+
+def test_module_gate_rejects_a_module_when_global_branch_coverage_passes(
+    tmp_path: Path,
+) -> None:
+    source_root = make_source_root(
+        tmp_path,
+        "glossleaf/__init__.py",
+        "glossleaf/well_covered.py",
+    )
+    report = tmp_path / "coverage.xml"
+    report.write_text(
+        xml_for(
+            '<class filename="glossleaf/__init__.py"><lines>'
+            '<line number="1" hits="1" branch="true" '
+            'condition-coverage="98% (49/50)" />'
+            "</lines></class>",
+            '<class filename="glossleaf/well_covered.py"><lines>'
+            '<line number="1" hits="1" branch="true" '
+            'condition-coverage="100% (1000/1000)" />'
+            "</lines></class>",
+        )
+    )
+    result = run_gate(report, source_root)
+    assert result.returncode == 1
+    assert "glossleaf/__init__.py: line 100.00%, branch 98.00%" in result.stdout
+    assert "global:" not in result.stdout
+
+
+def test_module_gate_rejects_low_branch_coverage(tmp_path: Path) -> None:
+    source_root = make_source_root(tmp_path, "glossleaf/__init__.py")
+    report = tmp_path / "coverage.xml"
+    report.write_text(
+        xml_for(
+            '<class filename="glossleaf/__init__.py"><lines>'
+            '<line number="1" hits="1" branch="true" condition-coverage="50% (1/2)" />'
+            "</lines></class>"
+        )
+    )
+    result = run_gate(report, source_root)
     assert result.returncode == 1
     assert "branch 50.00%" in result.stdout
 
 
-def test_package_gate_rejects_a_missing_expected_package(tmp_path: Path) -> None:
-    report = tmp_path / "coverage.xml"
-    report.write_text("<coverage><packages /></coverage>")
-    result = run_gate(report, "98")
-    assert result.returncode == 1
-    assert "Missing package coverage: src.glossleaf" in result.stdout
-    assert "no executable source lines" in result.stdout
-
-
-def test_package_gate_uses_exact_counts_not_displayed_rates(tmp_path: Path) -> None:
+def test_module_gate_allows_modules_without_branch_points(tmp_path: Path) -> None:
+    source_root = make_source_root(tmp_path, "glossleaf/__init__.py")
     report = tmp_path / "coverage.xml"
     report.write_text(
-        '<coverage><packages><package name="src.glossleaf">'
-        '<classes><class><lines><line number="1" hits="1" branch="true" '
-        'condition-coverage="97% (97/99)" /></lines></class></classes>'
-        "</package></packages></coverage>"
+        xml_for(
+            '<class filename="src/glossleaf/__init__.py"><lines>'
+            '<line number="1" hits="1" />'
+            "</lines></class>"
+        )
     )
-    result = run_gate(report, "98")
-    assert result.returncode == 1
-    assert "branch 97.98%" in result.stdout
+    assert run_gate(report, source_root).returncode == 0
 
 
-def test_package_gate_rejects_low_global_line_coverage(tmp_path: Path) -> None:
+def test_module_gate_rejects_a_missing_expected_module(tmp_path: Path) -> None:
+    source_root = make_source_root(
+        tmp_path, "glossleaf/__init__.py", "glossleaf/other.py"
+    )
     report = tmp_path / "coverage.xml"
     report.write_text(
-        '<coverage><packages><package name="src.glossleaf"><classes><class><lines>'
-        '<line number="1" hits="1" /><line number="2" hits="0" />'
-        "</lines></class></classes></package></packages></coverage>"
+        xml_for(
+            '<class filename="glossleaf/__init__.py"><lines>'
+            '<line number="1" hits="1" />'
+            "</lines></class>"
+        )
     )
-    result = run_gate(report, "98")
+    result = run_gate(report, source_root)
     assert result.returncode == 1
-    assert "global: line 50.00%" in result.stdout
+    assert "Missing module coverage: glossleaf/other.py" in result.stdout
+
+
+def test_module_gate_rejects_malformed_branch_data(tmp_path: Path) -> None:
+    source_root = make_source_root(tmp_path, "glossleaf/__init__.py")
+    report = tmp_path / "coverage.xml"
+    report.write_text(
+        xml_for(
+            '<class filename="glossleaf/__init__.py"><lines>'
+            '<line number="1" hits="1" branch="true" condition-coverage="unknown" />'
+            "</lines></class>"
+        )
+    )
+    result = run_gate(report, source_root)
+    assert result.returncode == 1
+    assert "Invalid condition-coverage" in result.stderr

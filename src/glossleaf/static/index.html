@@ -91,16 +91,21 @@
               <small>Separate words with commas.</small>
             </label>
           </fieldset>
-          <fieldset id="advanced-settings" disabled>
+          <fieldset id="advanced-settings">
             <legend class="popup-section-label">Advanced hints</legend>
             <label class="popup-field">
-              <input id="advanced-enabled" name="advanced-enabled" type="checkbox" />
+              <input
+                id="advanced-enabled"
+                name="advanced-enabled"
+                type="checkbox"
+                disabled
+              />
               I agree to send eligible passages to the selected configured route.
             </label>
             <label class="popup-field"
-              >Configured route
+              >Provider route
               <select id="advanced-provider" name="advanced-provider">
-                <option value="">No configured route</option>
+                <option value="">Loading routes</option>
               </select>
             </label>
             <label id="advanced-model-field" class="popup-field" hidden

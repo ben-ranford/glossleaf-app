@@ -49,7 +49,9 @@ RUN uv sync --frozen --no-dev --no-editable \
 ENV HOME=/var/lib/glossleaf \
     TMPDIR=/tmp/glossleaf \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    GLOSSLEAF_LMSTUDIO_BASE_URL=http://host.docker.internal:1234/v1 \
+    GLOSSLEAF_OLLAMA_BASE_URL=http://host.docker.internal:11434
 
 USER glossleaf:glossleaf
 WORKDIR /data
