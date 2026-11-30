@@ -41,6 +41,14 @@ Portable archives retain the intact upstream `large_en.msgpack.gz` and
 English frequency data. They omit the unused language data files; this does
 not change the retained attribution or licence terms.
 
+## Frozen Python application
+
+Portable archives retain the exact installed CPython PSF license and the
+licence, NOTICE, and COPYING files published in package metadata for
+charset-normalizer, ftfy, langcodes, locate, lxml, msgpack, regex, wcwidth,
+and wordfreq. They also retain PyInstaller's `COPYING.txt`, including its
+bootloader exception. These files are preserved under `resources/licenses/`.
+
 ## English vocabulary profiles
 
 The A1–B2 files in `data/levels/` reproduce the headwords and parts of speech

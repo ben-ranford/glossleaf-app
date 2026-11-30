@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from importlib.metadata import distribution
 from importlib.resources import files
@@ -21,6 +22,18 @@ TARGETS = {
     "linux-amd64",
     "linux-arm64",
 }
+RUNTIME_DISTRIBUTIONS = (
+    "charset-normalizer",
+    "ftfy",
+    "langcodes",
+    "locate",
+    "lxml",
+    "msgpack",
+    "pyinstaller",
+    "regex",
+    "wcwidth",
+    "wordfreq",
+)
 
 
 def _required_directory(name: str) -> Path:
@@ -75,23 +88,48 @@ def _copy_runtime(destination: Path) -> None:
 
 
 def _copy_python_notices(destination: Path) -> None:
-    """Include the licence files shipped by runtime dependencies."""
-    for name in ("lxml", "wordfreq"):
+    """Inventory and retain runtime licence files with their metadata paths."""
+    for name in RUNTIME_DISTRIBUTIONS:
         package = distribution(name)
         files = package.files or ()
         notices = [
             file
             for file in files
-            if file.name.lower().startswith("license")
+            if file.name.lower().startswith(("license", "notice", "copying"))
             or "licenses" in {part.lower() for part in file.parts}
         ]
         if not notices:
             raise RuntimeError(f"No licence files found for bundled dependency {name}.")
         for notice in notices:
             source = Path(str(package.locate_file(notice)))
-            target = destination / "python" / name / notice.name
+            target = destination / "python" / name / Path(str(notice))
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
+
+
+def _copy_cpython_license(destination: Path) -> None:
+    """Copy the exact installed interpreter's PSF licence into the archive."""
+    stdlib = sysconfig.get_path("stdlib")
+    candidates = [] if stdlib is None else [Path(stdlib) / "LICENSE.txt"]
+    candidates.extend(
+        (
+            Path(sys.base_prefix) / "LICENSE.txt",
+            Path(sys.base_prefix)
+            / "lib"
+            / f"python{sys.version_info.major}.{sys.version_info.minor}"
+            / "LICENSE.txt",
+        )
+    )
+    source = next((path for path in candidates if path.is_file()), None)
+    if source is None:
+        version = ".".join(str(value) for value in sys.version_info[:3])
+        raise RuntimeError(
+            "CPython LICENSE.txt is unavailable; provide the exact "
+            f"upstream v{version} license before building a portable archive."
+        )
+    target = destination / "python" / "cpython" / "LICENSE.txt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
 
 
 def _wordfreq_data_files() -> tuple[Path, Path]:
@@ -174,6 +212,7 @@ def main() -> None:
         resources = work / "resources"
         _copy_runtime(resources)
         _copy_python_notices(resources / "licenses")
+        _copy_cpython_license(resources / "licenses")
         desktop = _build_entry(
             ROOT / "packaging/desktop/desktop_launcher.py",
             "glossleaf-browser",
