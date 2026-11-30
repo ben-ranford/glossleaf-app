@@ -78,6 +78,9 @@ use absolute Windows paths for the mount sources.
 For LM Studio on the Docker host or another computer, follow the
 [container network setup](docs/web.md#lm-studio-from-docker).
 
+To annotate new Chaptarr EPUB imports automatically on a private Docker
+network, see [Chaptarr import automation](docs/chaptarr.md).
+
 ### From source
 
 Use Python 3.11 and put the `epubcheck` executable on your PATH. Check it with `epubcheck --version`. Install Glossleaf from a checkout with `uv tool install --python 3.11 .`. For a new Ubuntu installation, see [Install on Ubuntu](docs/ubuntu.md).
