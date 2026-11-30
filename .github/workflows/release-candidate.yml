@@ -115,17 +115,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --output epubcheck.zip \
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/epubcheck.zip" \
             https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip
           python - <<'PY'
           from hashlib import sha256
+          import os
           from pathlib import Path
           expected = "33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c"
-          actual = sha256(Path("epubcheck.zip").read_bytes()).hexdigest()
+          actual = sha256((Path(os.environ["RUNNER_TEMP"]) / "epubcheck.zip").read_bytes()).hexdigest()
           if actual != expected:
               raise SystemExit("EPUBCheck archive checksum did not match")
           PY
-          python -m zipfile -e epubcheck.zip "$RUNNER_TEMP/epubcheck"
+          python -m zipfile -e "$RUNNER_TEMP/epubcheck.zip" "$RUNNER_TEMP/epubcheck"
           echo "GLOSSLEAF_EPUBCHECK_HOME=$RUNNER_TEMP/epubcheck/epubcheck-5.4.0" >> "$GITHUB_ENV"
       - name: Build native archive
         shell: bash
@@ -272,9 +273,38 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/epubcheck"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Build source distributions once
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
+          set -euo pipefail
           python -m pip install --disable-pip-version-check build==1.3.0
-          python -m build --outdir candidate/python
+          clean_source="$RUNNER_TEMP/clean-source"
+          mkdir "$clean_source"
+          git archive "$SOURCE_SHA" | tar -x -C "$clean_source"
+          (
+            cd "$clean_source"
+            python -m build --outdir "$GITHUB_WORKSPACE/candidate/python"
+          )
+          python - "$SOURCE_SHA" candidate/python/*.tar.gz <<'PY'
+          import subprocess
+          import sys
+          import tarfile
+
+          source_sha, archive = sys.argv[1:]
+          tracked = set(subprocess.check_output(
+              ["git", "ls-tree", "-r", "--name-only", source_sha], text=True
+          ).splitlines())
+          generated = {"PKG-INFO", "setup.cfg"}
+          with tarfile.open(archive, "r:gz") as source:
+              members = [member.name.split("/", 1)[1] for member in source.getmembers()
+                         if "/" in member.name]
+          unexpected = sorted({member for member in members
+                               if member not in tracked and member not in generated})
+          forbidden = [member for member in members if member.startswith(("candidate/", ".git/", ".omx/")) or member == "epubcheck.zip"]
+          if unexpected or forbidden:
+              raise SystemExit(f"unexpected sdist members: {unexpected or forbidden}")
+          PY
       - name: Download corresponding OpenJDK source
         shell: bash
         run: |
