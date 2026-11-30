@@ -17,6 +17,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import TextIO
 
+from e2e_chaptarr import exercise as exercise_chaptarr
 from e2e_lmstudio_stub import LMStudioStub
 
 ROOT = Path(__file__).parents[1]
@@ -90,6 +91,7 @@ def main() -> None:
         subprocess.run(["uv", "pip", "install", "--python", python, wheel], check=True)
         cli = executable(environment, "glossleaf")
         web = executable(environment, "glossleaf-web")
+        chaptarr = executable(environment, "glossleaf-chaptarr")
 
         books = root / "books"
         books.mkdir()
@@ -129,6 +131,59 @@ def main() -> None:
             check=True,
         )
         epubcheck(folder_output / fixture.name)
+
+        chaptarr_input = root / "chaptarr-input"
+        chaptarr_output = root / "chaptarr-output"
+        relative_book = Path("library") / fixture.name
+        (chaptarr_input / relative_book.parent).mkdir(parents=True)
+        chaptarr_output.mkdir()
+        shutil.copy2(fixture, chaptarr_input / relative_book)
+        chaptarr_password = "e2e-password"
+        chaptarr_environment = os.environ | {
+            "GLOSSLEAF_CHAPTARR_PASSWORD": chaptarr_password,
+            "GLOSSLEAF_CHAPTARR_INPUT_ROOT": str(chaptarr_input),
+            "GLOSSLEAF_CHAPTARR_OUTPUT_ROOT": str(chaptarr_output),
+        }
+        with subprocess.Popen(
+            [chaptarr, "--port", "0"],
+            stdout=subprocess.PIPE,
+            text=True,
+            env=chaptarr_environment,
+        ) as receiver:
+            try:
+                assert receiver.stdout is not None
+                receiver_lines: queue.Queue[str] = queue.Queue(maxsize=1)
+                threading.Thread(
+                    target=read_line, args=(receiver.stdout, receiver_lines)
+                ).start()
+                try:
+                    url = (
+                        receiver_lines.get(timeout=30)
+                        .strip()
+                        .removeprefix("Chaptarr webhook: ")
+                    )
+                except queue.Empty as error:
+                    raise RuntimeError(
+                        "Installed Chaptarr receiver did not start"
+                    ) from error
+                if not url.endswith("/chaptarr"):
+                    raise RuntimeError(
+                        "Installed Chaptarr receiver reported an invalid URL"
+                    )
+                exercise_chaptarr(
+                    url.removesuffix("chaptarr"),
+                    password=chaptarr_password,
+                    input_root=chaptarr_input,
+                    output_root=chaptarr_output,
+                    relative_book=relative_book,
+                    validate=epubcheck,
+                )
+            finally:
+                if os.name == "nt":
+                    receiver.terminate()
+                else:
+                    receiver.send_signal(signal.SIGINT)
+                receiver.wait(timeout=30)
 
         LMStudioStub.requested_models = False
         LMStudioStub.requested_chat = False
