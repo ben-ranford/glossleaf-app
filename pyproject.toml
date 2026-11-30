@@ -19,6 +19,7 @@ dependencies = [
 glossleaf = "glossleaf.cli:main"
 glossleaf-web = "glossleaf.web:main"
 glossleaf-desktop = "glossleaf.desktop:main"
+glossleaf-chaptarr = "glossleaf.chaptarr:main"
 
 [dependency-groups]
 dev = [

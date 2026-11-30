@@ -15,6 +15,7 @@ from pathlib import Path
 from time import sleep
 from urllib.request import Request, urlopen
 
+from e2e_chaptarr import exercise as exercise_chaptarr
 from e2e_lmstudio_stub import LMStudioStub
 
 ROOT = Path(__file__).parents[1]
@@ -45,11 +46,34 @@ def available_url(container: str) -> str:
     raise RuntimeError("Docker web server did not become available")
 
 
+def chaptarr_url(container: str) -> str:
+    for _ in range(30):
+        port = subprocess.run(
+            ["docker", "port", container, "8766/tcp"],
+            check=True,
+            text=True,
+            capture_output=True,
+        ).stdout.strip()
+        if port:
+            url = f"http://127.0.0.1:{port.rsplit(':', 1)[1]}/"
+            try:
+                with urlopen(url + "health", timeout=2) as response:
+                    if response.status == 200 and json.load(response) == {
+                        "status": "ok"
+                    }:
+                        return url
+            except OSError:
+                pass
+        sleep(1)
+    raise RuntimeError("Docker Chaptarr receiver did not become available")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image")
     args = parser.parse_args()
     container = f"glossleaf-e2e-{os.getpid()}"
+    chaptarr_container = f"glossleaf-chaptarr-e2e-{os.getpid()}"
     with tempfile.TemporaryDirectory(prefix="glossleaf-docker-e2e-") as temporary:
         root = Path(temporary)
         source_dir = root / "source"
@@ -100,6 +124,71 @@ def main() -> None:
             "epubcheck",
             "/output/annotated.epub",
         )
+
+        chaptarr_output = root / "chaptarr-output"
+        chaptarr_output.mkdir()
+        relative_book = Path("library") / source.name
+        (source_dir / relative_book.parent).mkdir()
+        source.rename(source_dir / relative_book)
+        chaptarr_password = "e2e-password"
+
+        def validate_chaptarr(path: Path) -> None:
+            run(
+                "docker",
+                "run",
+                "--rm",
+                "--user",
+                user,
+                "--mount",
+                f"type=bind,source={path.parent},target=/output,readonly",
+                args.image,
+                "epubcheck",
+                f"/output/{path.name}",
+            )
+
+        try:
+            run(
+                "docker",
+                "run",
+                "--detach",
+                "--rm",
+                "--name",
+                chaptarr_container,
+                "--user",
+                user,
+                "--health-cmd",
+                "python -c 'from urllib.request import urlopen; "
+                'urlopen("http://127.0.0.1:8766/health", timeout=3).read(1)\'',
+                "--publish",
+                "127.0.0.1::8766",
+                "--mount",
+                f"type=bind,source={source_dir},target=/input,readonly",
+                "--mount",
+                f"type=bind,source={chaptarr_output},target=/output",
+                "--env",
+                f"GLOSSLEAF_CHAPTARR_PASSWORD={chaptarr_password}",
+                "--env",
+                "GLOSSLEAF_CHAPTARR_INPUT_ROOT=/input",
+                "--env",
+                "GLOSSLEAF_CHAPTARR_OUTPUT_ROOT=/output",
+                args.image,
+                "glossleaf-chaptarr",
+                "--container",
+                "--bind",
+                "0.0.0.0",
+                "--port",
+                "8766",
+            )
+            exercise_chaptarr(
+                chaptarr_url(chaptarr_container),
+                password=chaptarr_password,
+                input_root=source_dir,
+                output_root=chaptarr_output,
+                relative_book=relative_book,
+                validate=validate_chaptarr,
+            )
+        finally:
+            subprocess.run(["docker", "rm", "--force", chaptarr_container], check=False)
 
         # Docker reaches the host through its bridge gateway, not host loopback.
         # This transient test-only listener receives requests only from the local
