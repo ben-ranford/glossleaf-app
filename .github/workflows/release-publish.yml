@@ -111,15 +111,19 @@ jobs:
           candidate_index="$(jq -r '.image.candidate.index_digest' candidate/release-manifest.json)"
           owner="$(tr '[:upper:]' '[:lower:]' <<< "$GITHUB_REPOSITORY_OWNER")"
           image="ghcr.io/${owner}/glossleaf"
-          for tag in "$VERSION" latest; do
-            if docker buildx imagetools inspect --raw "${image}:${tag}" > stable-index.json 2>/dev/null; then
-              test "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${image}:${tag}")" = "$candidate_index"
-            fi
-          done
-          docker buildx imagetools create -t "${image}:${VERSION}" -t "${image}:latest" "${candidate}@${candidate_index}"
+          publish_latest=false
+          if docker buildx imagetools inspect --raw "${image}:${VERSION}" > stable-index.json 2>/dev/null; then
+            test "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${image}:${VERSION}")" = "$candidate_index"
+          else
+            docker buildx imagetools create -t "${image}:${VERSION}" -t "${image}:latest" "${candidate}@${candidate_index}"
+            publish_latest=true
+          fi
           index_digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${image}:${VERSION}")"
           test "$index_digest" = "$candidate_index"
           [[ "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [ "$publish_latest" = true ]; then
+            test "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${image}:latest")" = "$candidate_index"
+          fi
           jq -n --arg image "$image" --arg version "$VERSION" --arg index "$index_digest" \
             '{image: $image, version: $version, index_digest: $index}' > promotion.json
       - name: Write release checksums
