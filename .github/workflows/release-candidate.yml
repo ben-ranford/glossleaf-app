@@ -134,8 +134,21 @@ jobs:
           VERSION: ${{ inputs.version }}
           TARGET: ${{ matrix.target }}
         run: uv run --frozen --with pyinstaller==6.19.0 python packaging/desktop/build.py --target "$TARGET" --version "$VERSION" --output dist
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        if: matrix.target == 'linux-amd64'
+        with:
+          node-version: "24.15.0"
+          cache: npm
+      - name: Install pinned browser test runtime
+        if: matrix.target == 'linux-amd64'
+        run: |
+          npm ci
+          npm install --ignore-scripts --no-save --package-lock=false playwright@1.58.1
+          npx playwright install --with-deps chromium
       - name: Smoke native archive
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -144,7 +157,11 @@ jobs:
           mkdir -p 'smoke input'
           archive_path="smoke input/$(basename "${archives[0]}")"
           cp "${archives[0]}" "$archive_path"
-          python packaging/desktop/smoke.py --archive "$archive_path"
+          smoke_args=(--archive "$archive_path")
+          if [ "$TARGET" = linux-amd64 ]; then
+            smoke_args+=(--browser)
+          fi
+          python packaging/desktop/smoke.py "${smoke_args[@]}"
       - name: Write checksums
         shell: bash
         run: |
@@ -171,9 +188,11 @@ jobs:
           - platform: linux/amd64
             suffix: amd64
             runner: ubuntu-22.04
+            baseline_digest: sha256:198974f8257d030163c39e4a859469c5e30037c82e9d7b7b14207f13ac98f0bf
           - platform: linux/arm64
             suffix: arm64
             runner: ubuntu-22.04-arm
+            baseline_digest: sha256:b59eef60fa15d4fd78e48507ec6707c05b5c2551fcb73abbb4d4743697f762ef
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -223,14 +242,42 @@ jobs:
           jq -e --arg digest "$digest" '[.manifests[] | select(.platform.os == "unknown" and .platform.architecture == "unknown") | .annotations["vnd.docker.reference.digest"] == $digest] | length > 0 and all' image.json >/dev/null
           jq -n --arg image "$image" --arg index "$index_digest" --arg digest "$digest" --arg platform "$PLATFORM" '{image: $image, index_digest: $index, platform_digest: $digest, platform: $platform}' > image.json.tmp && mv image.json.tmp image.txt
           printf 'index_digest=%s\ndigest=%s\nimage=%s\n' "$index_digest" "$digest" "$image" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        if: matrix.suffix == 'amd64'
+        with:
+          node-version: "24.15.0"
+          cache: npm
+      - name: Install pinned browser test runtime
+        if: matrix.suffix == 'amd64'
+        run: |
+          npm ci
+          npm install --ignore-scripts --no-save --package-lock=false playwright@1.58.1
+          npx playwright install --with-deps chromium
       - name: Smoke and test staged image
         shell: bash
         env:
           STAGED_IMAGE: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
+          SUFFIX: ${{ matrix.suffix }}
         run: |
           set -euo pipefail
-          packaging/docker/smoke.sh "$STAGED_IMAGE"
+          smoke_args=("$STAGED_IMAGE")
+          if [ "$SUFFIX" = amd64 ]; then
+            smoke_args+=(--browser)
+          fi
+          packaging/docker/smoke.sh "${smoke_args[@]}"
           python scripts/e2e_docker.py "$STAGED_IMAGE"
+      - name: Check upgrades from Glossleaf 1.0.0
+        shell: bash
+        env:
+          BASELINE_IMAGE: ghcr.io/ben-ranford/glossleaf@${{ matrix.baseline_digest }}
+          STAGED_IMAGE: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          docker pull --platform "$PLATFORM" "$BASELINE_IMAGE"
+          python scripts/verify_release_compatibility.py "$BASELINE_IMAGE" "$STAGED_IMAGE" \
+            --platform "$PLATFORM" --candidate-version "$VERSION"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: image-${{ matrix.suffix }}

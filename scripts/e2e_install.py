@@ -56,6 +56,7 @@ def invoke_browser(url: str, fixture: Path, downloads: Path, engine: str) -> Non
     for name in (
         "sample-keyboard-mobile.epub",
         "sample-keyboard-wide.epub",
+        "sample-preview-retried.epub",
         "sample-above.epub",
         "sample-advanced.epub",
         "uploaded-beside.epub",

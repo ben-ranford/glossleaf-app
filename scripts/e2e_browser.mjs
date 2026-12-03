@@ -4,10 +4,16 @@ import path from "node:path";
 import process from "node:process";
 import { chromium, webkit } from "playwright";
 
-const [url, fixture, downloads, engine = "chromium"] = process.argv.slice(2);
-if (!url || !fixture || !downloads || !["chromium", "webkit"].includes(engine)) {
+const [url, fixture, downloads, engine = "chromium", mode] = process.argv.slice(2);
+if (
+  !url ||
+  !fixture ||
+  !downloads ||
+  !["chromium", "webkit"].includes(engine) ||
+  (mode !== undefined && mode !== "--sample-only")
+) {
   throw new Error(
-    "Usage: node scripts/e2e_browser.mjs URL FIXTURE DOWNLOADS [chromium|webkit]",
+    "Usage: node scripts/e2e_browser.mjs URL FIXTURE DOWNLOADS [chromium|webkit] [--sample-only]",
   );
 }
 
@@ -16,6 +22,11 @@ const context = await browser.newContext({ acceptDownloads: true });
 const page = await context.newPage();
 const forwardTab =
   engine === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+const previewEndpoint = "**/api/books/*/preview";
+
+function nextPreviewRequest() {
+  return page.waitForRequest((request) => request.url().endsWith("/preview"));
+}
 
 async function waitForPreview() {
   await page.waitForFunction(() =>
@@ -78,7 +89,69 @@ async function offlineExport(viewport, name) {
   );
 }
 
-try {
+async function recoverSettingsPreview() {
+  let failRefresh;
+  const pending = new Promise((resolve) => {
+    failRefresh = resolve;
+  });
+  await page.route(
+    previewEndpoint,
+    async (route) => {
+      await pending;
+      await route.fulfill({ status: 503, json: { error: "Preview unavailable." } });
+    },
+    { times: 1 },
+  );
+  const request = nextPreviewRequest();
+  const density = page.locator("#density");
+  const comparison = page.locator("#comparison");
+  const exportButton = page.locator("#export");
+  assert.equal(await comparison.isVisible(), true);
+  assert.equal(await exportButton.isVisible(), true);
+  try {
+    await density.focus();
+    await density.selectOption("standard");
+    await request;
+    assert.equal(
+      await comparison.isVisible(),
+      false,
+      "comparison hidden while refreshing",
+    );
+    assert.equal(
+      await exportButton.isVisible(),
+      false,
+      "export hidden while refreshing",
+    );
+  } finally {
+    failRefresh();
+  }
+  const retry = page.locator("#retry");
+  await retry.waitFor({ state: "visible" });
+  assert.match(await page.locator("#status").textContent(), /Preview unavailable/);
+  assert.equal(await comparison.isVisible(), false, "comparison hidden after failure");
+  assert.equal(await exportButton.isVisible(), false, "export hidden after failure");
+  await expectFocused("#density");
+
+  const retriedRequest = nextPreviewRequest();
+  const retriedResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/preview") && response.ok(),
+  );
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  assert.equal((await retriedRequest).postDataJSON().density, "standard");
+  const { revision } = await (await retriedResponse).json();
+  assert.ok(revision, "Retry returned a preview revision");
+  await waitForPreview();
+  await expectFocused("#comparison-heading");
+  await comparison.waitFor({ state: "visible" });
+  const exportRequest = page.waitForRequest((request) =>
+    request.url().endsWith("/export"),
+  );
+  await download("sample-preview-retried.epub");
+  assert.equal((await exportRequest).postDataJSON().revision, revision);
+}
+
+async function run() {
   await mkdir(downloads, { recursive: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -95,13 +168,16 @@ try {
   const wide = await page.locator(".reader-shell").boundingBox();
   assert(wide && wide.width > 900, "the desktop reader must use a wide layout");
   assert(wide && wide.width <= 1680, "the reader must stay within the viewport");
+  if (mode === "--sample-only") {
+    return;
+  }
+  await recoverSettingsPreview();
 
   // Leave the sample request pending while keyboard navigation moves elsewhere.
   let finishPreview;
   const pendingPreview = new Promise((resolve) => {
     finishPreview = resolve;
   });
-  const previewEndpoint = "**/api/books/*/preview";
   await page.route(
     previewEndpoint,
     async (route) => {
@@ -110,7 +186,7 @@ try {
     },
     { times: 1 },
   );
-  const request = page.waitForRequest((item) => item.url().endsWith("/preview"));
+  const request = nextPreviewRequest();
   try {
     await chooseSampleWithKeyboard();
     await request;
@@ -193,6 +269,10 @@ try {
   await page.locator("#placement").selectOption("beside");
   await waitForPreview();
   await download("uploaded-beside.epub");
+}
+
+try {
+  await run();
 } finally {
   await context.close();
   await browser.close();

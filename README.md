@@ -228,8 +228,6 @@ Fixed-layout books, scripted chapters and books with encrypted content are unsup
 
 ## Contribute
 
-See the [release roadmap](docs/roadmap.md) for milestones and release checks.
-
 Install Python 3.11, uv, Java and EPUBCheck. From the repository root run:
 
 ```sh
@@ -239,3 +237,5 @@ make ci
 ```
 
 The local hooks check the staged files. CI repeats the suite on Linux and macOS. Tests enforce a 98% minimum for lines and branches per package. Include a regression test with behavior changes.
+
+See the [release instructions](docs/releases.md) to build, verify and publish a release.

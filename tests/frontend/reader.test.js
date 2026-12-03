@@ -174,6 +174,67 @@ describe("reader page", () => {
     expect(document.querySelector("#export").hidden).toBe(false);
   });
 
+  it("hides the old comparison during a failed settings refresh and its retry", async () => {
+    let finishRefresh;
+    let finishRetry;
+    await load([
+      response({ id: "sample" }),
+      response({
+        before: "Old text",
+        after: [{ text: "Old text", hint: "old hint" }],
+        count: 1,
+        revision: "old",
+      }),
+      new Promise((resolve) => (finishRefresh = resolve)),
+      new Promise((resolve) => (finishRetry = resolve)),
+    ]);
+    chooseSample();
+    await settle();
+    const comparison = document.querySelector("#comparison");
+    const exportButton = document.querySelector("#export");
+    expect(comparison.hidden).toBe(false);
+    expect(exportButton.hidden).toBe(false);
+
+    const density = document.querySelector("#density");
+    density.focus();
+    density.value = "dense";
+    density.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(comparison.hidden).toBe(true);
+    expect(exportButton.hidden).toBe(true);
+    finishRefresh(response({ error: "Preview unavailable." }, 503));
+    await settle();
+    expect(document.activeElement).toBe(density);
+    expect(comparison.hidden).toBe(true);
+    expect(exportButton.hidden).toBe(true);
+
+    const retry = document.querySelector("#retry");
+    expect(retry.hidden).toBe(false);
+    retry.focus();
+    retry.click();
+    expect(density.disabled).toBe(true);
+    expect(comparison.hidden).toBe(true);
+    expect(exportButton.hidden).toBe(true);
+    expect(JSON.parse(fetch.mock.calls.at(-1)[1].body)).toMatchObject({
+      density: "dense",
+    });
+    const summary = document.querySelector("summary");
+    summary.focus();
+    finishRetry(
+      response({
+        before: "Current text",
+        after: [{ text: "Current text", hint: "current hint" }],
+        count: 1,
+        revision: "current",
+      }),
+    );
+    await settle();
+    expect(document.activeElement).toBe(summary);
+    expect(comparison.textContent).toContain("current hint");
+    expect(comparison.textContent).not.toContain("old hint");
+    expect(comparison.hidden).toBe(false);
+    expect(exportButton.hidden).toBe(false);
+  });
+
   it("loads the shared catalogue and keeps a target language for definitions", async () => {
     await load([
       response({ id: "sample" }),
