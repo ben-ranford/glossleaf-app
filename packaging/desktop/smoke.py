@@ -172,7 +172,11 @@ def main() -> None:
                     server.terminate()
                 else:
                     server.send_signal(signal.SIGINT)
-                server.wait(timeout=30)
+                try:
+                    server.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait()
 
 
 if __name__ == "__main__":

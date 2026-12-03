@@ -94,12 +94,17 @@ docker buildx imagetools inspect --raw "$image@$index" > public-index.json
 
 ## Recover a partial publication
 
-Check the tag commit, release manifest, asset hashes and public image digests
-against the candidate before you retry. If everything already published
-matches, rerun the [publication workflow](../.github/workflows/release-publish.yml)
-with the same candidate run ID, source SHA and version while its artifacts
-remain available. If anything differs, stop and resolve the discrepancy before
-publishing. Keep the publish run ID with the candidate record.
+Check the Git tag commit, release manifest, asset hashes and versioned image
+digests against the candidate. If the existing assets and versioned tags match,
+rerun the [publication workflow](../.github/workflows/release-publish.yml) with
+the same candidate run ID, source SHA and version while its artifacts remain
+available. Resolve any discrepancy in those assets or tags before retrying.
+
+Check `latest` separately. When the versioned image tag already exists, the
+workflow leaves `latest` in place on retry. If `latest` differs from the
+candidate index, ask the release maintainer to reconcile it after confirming
+the checked commit on `main`, the accepted candidate and the intended newest
+release. Keep the publish run ID with the candidate record.
 
 ## Update the Homebrew tap
 
