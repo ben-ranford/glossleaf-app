@@ -407,25 +407,20 @@ function showPreview(preview) {
   updateAdvancedControls();
 }
 
-/** @param {Retry} [retry] */
-async function preview(retry = preview) {
+async function preview() {
   if (!state.book) {
     message("Choose an EPUB or start the sample.", true);
     return;
   }
+  invalidatePreview();
   if (
     input("advanced-enabled").checked &&
     select("advanced-provider").value === "lmstudio" &&
     select("advanced-model").value === ""
   ) {
-    invalidatePreview();
     message("Waiting for an LM Studio model.");
     return;
   }
-  state.preview = null;
-  state.revision = null;
-  state.advancedResolved = false;
-  $("export").hidden = true;
   message("Preparing your local preview.");
   try {
     const profile = settingsFrom(
@@ -453,7 +448,7 @@ async function preview(retry = preview) {
     const result = /** @type {Preview} */ (await response.json());
     state.preview = result;
     state.revision = result.revision;
-    state.retry = retry;
+    state.retry = retryPreview;
     showPreview(result);
     message(
       result.count === 0
@@ -461,7 +456,7 @@ async function preview(retry = preview) {
         : `Preview ready. ${result.count} hint${result.count === 1 ? "" : "s"} selected.`,
     );
   } catch (error) {
-    state.retry = retry;
+    state.retry = retryPreview;
     message(errorMessage(error), true);
   }
 }
@@ -533,10 +528,10 @@ async function advancedPreview() {
   }
 }
 
-async function retrySourcePreview() {
+async function retryPreview() {
   const focus = followFocus();
   setBusy(true);
-  await preview(retrySourcePreview);
+  await preview();
   setBusy(false);
   focus(sourceFocusTarget());
 }
@@ -558,7 +553,7 @@ async function selectBook(file) {
     });
     state.book = /** @type {{id: string}} */ (await response.json()).id;
     $("book-name").textContent = file.name;
-    await preview(retrySourcePreview);
+    await preview();
   } catch (error) {
     state.retry = () => selectBook(file);
     message(errorMessage(error), true);
@@ -580,7 +575,7 @@ async function sample() {
     const response = await request("/api/sample", { method: "POST" });
     state.book = /** @type {{id: string}} */ (await response.json()).id;
     $("book-name").textContent = "Glossleaf sample";
-    await preview(retrySourcePreview);
+    await preview();
   } catch (error) {
     state.retry = sample;
     message(errorMessage(error), true);

@@ -61,11 +61,52 @@ def _fixture(root: Path) -> Path:
     return source
 
 
+def _smoke_browser(
+    url: str,
+    source: Path,
+    cli: Path,
+    root: Path,
+    environment: dict[str, str],
+) -> None:
+    downloads = root / "downloads"
+    subprocess.run(
+        [
+            "node",
+            ROOT / "scripts/e2e_browser.mjs",
+            url,
+            source,
+            downloads,
+            "chromium",
+            "--sample-only",
+        ],
+        check=True,
+        cwd=root,
+        timeout=120,
+    )
+    resources = cli.parent.parent / "resources"
+    java = "java.exe" if os.name == "nt" else "java"
+    for name in ("sample-keyboard-mobile.epub", "sample-keyboard-wide.epub"):
+        subprocess.run(
+            [
+                resources / "jre" / "bin" / java,
+                "-jar",
+                resources / "epubcheck" / "epubcheck.jar",
+                downloads / name,
+            ],
+            check=True,
+            cwd=root,
+            env=environment,
+            timeout=60,
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--browser", action="store_true")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="glossleaf-smoke-") as temporary:
+    prefix = "glossleaf browser smoke " if args.browser else "glossleaf-smoke-"
+    with tempfile.TemporaryDirectory(prefix=prefix) as temporary:
         root = Path(temporary)
         _extract(args.archive, root)
         cli = _executable(root, "cli", "glossleaf")
@@ -124,6 +165,8 @@ def main() -> None:
                             "Portable sample export was not an EPUB archive"
                         )
                     (root / "browser-download.epub").write_bytes(downloaded)
+                if args.browser:
+                    _smoke_browser(url, source, cli, root, environment)
             finally:
                 if os.name == "nt":
                     server.terminate()

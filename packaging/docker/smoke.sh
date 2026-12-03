@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 1 ]; then
-  printf '%s\n' 'Usage: packaging/docker/smoke.sh IMAGE' >&2
+if [ "$#" -eq 0 ] || [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$2" != "--browser" ]; }; then
+  printf '%s\n' 'Usage: packaging/docker/smoke.sh IMAGE [--browser]' >&2
   exit 64
 fi
 
@@ -69,5 +69,14 @@ PY
 test -s "$temporary/browser-output.epub"
 docker run --rm --user "$run_as" -v "$temporary:/data" "$image" \
   epubcheck /data/browser-output.epub >/dev/null
+
+if [ "${2-}" = "--browser" ]; then
+  node scripts/e2e_browser.mjs "http://127.0.0.1:$host_port/" \
+    "$temporary/input.epub" "$temporary/downloads" chromium --sample-only
+  for name in sample-keyboard-mobile.epub sample-keyboard-wide.epub; do
+    docker run --rm --user "$run_as" -v "$temporary:/data" "$image" \
+      epubcheck "/data/downloads/$name"
+  done
+fi
 
 printf '%s\n' "Container smoke passed for $image"
