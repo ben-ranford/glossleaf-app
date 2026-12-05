@@ -58,11 +58,14 @@ def _write_book(path: Path, paragraphs: Sequence[str]) -> None:
             book.writestr(entry, data)
 
 
-@pytest.mark.parametrize("late_verb", [True, False])
+@pytest.mark.parametrize(
+    ("level", "late_verb"), [("B1", True), ("B1", False), ("B2", True)]
+)
 def test_annotates_difficult_words_throughout_the_book(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    level: str,
     late_verb: bool,
 ) -> None:
     source = tmp_path / "source.epub"
@@ -76,7 +79,7 @@ def test_annotates_difficult_words_throughout_the_book(
         assert timeout > 0
         request = json.loads(body)
         passage = json.loads(request["messages"][1]["content"])
-        assert (passage["level"], passage["language"]) == ("B2", "zh-Hans")
+        assert (passage["level"], passage["language"]) == (level, "zh-Hans")
         records = []
         for term in passage["terms"]:
             word = term["phrase"]
@@ -93,7 +96,7 @@ def test_annotates_difficult_words_throughout_the_book(
             "--output",
             str(output),
             "--level",
-            "B2",
+            level,
             "--hint-type",
             "translate",
             "--language",

@@ -6,13 +6,13 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 HintType = Literal["define", "translate"]
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 SCHEMA_VERSION = 1
 MAX_HINT_LENGTH = 48
 
@@ -98,6 +98,13 @@ def _validate(
 ) -> tuple[dict[str, str | None], dict[str, str]]:
     try:
         records = _read_records(reply)
+    except json.JSONDecodeError:
+        reason = (
+            "incomplete JSON response"
+            if reply.lstrip().startswith("{")
+            else "invalid JSON response"
+        )
+        return {}, dict.fromkeys(pending, reason)
     except (ValueError, RecursionError):
         return {}, dict.fromkeys(pending, "invalid JSON response")
     by_id: dict[str, dict[str, object]] = {}
@@ -202,25 +209,35 @@ def resolve_passage(
     requests = 0
     errors: dict[str, str] = {}
     provider_accepted = 0
-    while pending and requests < 3:
+    # Bound response size per request. Every alias is queued, regardless of
+    # passage density. Split a truncated batch before retrying individual IDs.
+    ids = tuple(pending)
+    batch_size = 8
+    batches = deque(
+        (ids[i : i + batch_size], 0) for i in range(0, len(ids), batch_size)
+    )
+    while batches:
+        batch_ids, repairs = batches.popleft()
+        batch = {alias: pending[alias] for alias in batch_ids}
         payload: dict[str, object] = {
             "excerpt": excerpt,
             "language": settings.effective_language,
             "level": settings.reading_level,
             "hint_type": settings.hint_type,
             "terms": [
-                {"id": alias, "phrase": term.phrase} for alias, term in pending.items()
+                {"id": alias, "phrase": term.phrase} for alias, term in batch.items()
             ],
         }
-        if errors:
-            payload["errors"] = errors
+        if batch_errors := {alias: errors[alias] for alias in batch if alias in errors}:
+            payload["errors"] = batch_errors
         try:
             reply = dispatch(payload)
         except OSError:
             errors = dict.fromkeys(pending, "provider unavailable")
             break
         requests += 1
-        accepted, errors = _validate(reply, pending, valid_script)
+        accepted, failed = _validate(reply, batch, valid_script)
+        errors.update(failed)
         for alias, gloss in accepted.items():
             term = pending.pop(alias)
             if gloss is None:
@@ -228,6 +245,13 @@ def resolve_passage(
             else:
                 glosses[term.identifier] = cache[keys[alias]] = gloss
                 provider_accepted += 1
+        unresolved = tuple(failed)
+        if len(unresolved) > 1 and "incomplete JSON response" in failed.values():
+            middle = len(unresolved) // 2
+            batches.appendleft((unresolved[middle:], 0))
+            batches.appendleft((unresolved[:middle], 0))
+        elif unresolved and repairs < 2:
+            batches.appendleft((unresolved, repairs + 1))
 
     fallbacks = 0
     for alias, term in pending.items():

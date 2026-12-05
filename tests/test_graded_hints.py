@@ -160,3 +160,10 @@ def test_unlisted_candidates_skip_names_noise_and_known_words() -> None:
     hints = Selector(profile).choose(text)
 
     assert [(hint.word, hint.text) for hint in hints] == [("outmanoeuvred", "")]
+
+
+def test_unlisted_inflected_verb_at_sentence_start() -> None:
+    profile = replace(translated("B2"), advanced=AdvancedSettings(enabled=True))
+    assert [
+        hint.word for hint in Selector(profile).choose("Outmaneuvered by the team.")
+    ] == ["Outmaneuvered"]

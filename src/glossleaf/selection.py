@@ -35,7 +35,7 @@ Placement = Literal["above", "beside"]
 Density = Literal["sparse", "standard", "dense"]
 ReadingLevel = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
 _WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
-_UNLISTED_WORD = re.compile(r"(?<![\w'’-])[a-z]{5,}(?![\w'’-])")
+_UNLISTED_WORD = re.compile(r"(?<![\w'’-])[A-Za-z]{5,}(?![\w'’-])")
 _ALLOWED_PROFILE_KEYS: Final = {
     "schema_version",
     "language",
@@ -401,7 +401,17 @@ class Selector:
                     )
             if self.profile.advanced and self.profile.advanced.enabled:
                 for match in _UNLISTED_WORD.finditer(text):
-                    form = match.group()
+                    word = match.group()
+                    form = word.lower()
+                    # Inflected verbs can start a sentence with a capital. Other
+                    # capitalized unlisted tokens are often people or places.
+                    initial_verb = (
+                        word.istitle()
+                        and _is_sentence_initial(match, text)
+                        and form.endswith(("ed", "ing"))
+                    )
+                    if not word.islower() and not initial_verb:
+                        continue
                     if form in self._graded.words or form in self._curated:
                         continue
                     if not (
@@ -419,7 +429,7 @@ class Selector:
                                 context_any=frozenset(),
                                 english_hint="",
                                 status="published",
-                                sentence_initial_safe=False,
+                                sentence_initial_safe=initial_verb,
                                 sense=f"unlisted:{form}",
                                 catalogue=True,
                             ),
