@@ -14,15 +14,18 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from xml.etree import ElementTree
-from zipfile import ZipFile
 
 from e2e_chaptarr import _counts, _post
 from e2e_docker import chaptarr_url
-from e2e_install import ROOT, saved_profiles
+from e2e_install import (
+    ROOT,
+    FixtureReading,
+    expected_fixture_hints,
+    fixture_reading,
+    saved_profiles,
+)
 
 PASSWORD = "fixture-only-password"
-CHAPTER = "{http://www.w3.org/1999/xhtml}body"
 USER = f"{os.getuid()}:{os.getgid()}"
 
 
@@ -52,7 +55,7 @@ def validate(image: str, output: Path) -> None:
 
 def normalized_conversion(
     image: str, source: Path, output: Path, profile: Path
-) -> tuple[dict[str, object], str]:
+) -> tuple[dict[str, object], FixtureReading]:
     report = json.loads(
         docker(
             "run",
@@ -80,10 +83,10 @@ def normalized_conversion(
     assert report["validator"] == "passed" and report["hints"] > 0, report
     validate(image, output)
     del report["engine_version"], report["output"]
-    with ZipFile(output) as book:
-        chapter = ElementTree.fromstring(book.read("control.xhtml")).find(CHAPTER)
-        assert chapter is not None, output
-        return report, ElementTree.tostring(chapter, encoding="unicode")
+    reading = fixture_reading(output)
+    assert report["hints"] == len(reading.hints), report
+    del report["hints"]
+    return report, reading
 
 
 def compare_profiles(previous: str, candidate: str, root: Path, fixture: Path) -> None:
@@ -93,20 +96,31 @@ def compare_profiles(previous: str, candidate: str, root: Path, fixture: Path) -
     source = inputs / fixture.name
     shutil.copyfile(fixture, source)
     source_before = snapshot(source)
-    for schema, path in enumerate(saved_profiles(inputs), start=1):
-        profile = inputs / path.name
-        if path != profile:
-            shutil.copyfile(path, profile)
+    source_reading = fixture_reading(source)
+    for schema, profile in enumerate(saved_profiles(inputs), start=1):
         profile_before = snapshot(profile)
         destination = f"{profile.stem}.epub"
-        baseline = normalized_conversion(previous, source, old / destination, profile)
-        result = normalized_conversion(candidate, source, new / destination, profile)
-        assert result == baseline, (schema, baseline, result)
-        assert result[0]["profile_version"] == schema, result[0]
+        old_report, old_reading = normalized_conversion(
+            previous, source, old / destination, profile
+        )
+        new_report, new_reading = normalized_conversion(
+            candidate, source, new / destination, profile
+        )
+        assert new_report == old_report, (schema, old_report, new_report)
+        assert new_report["profile_version"] == schema, new_report
+        assert (
+            new_reading.chapter == old_reading.chapter == source_reading.chapter
+        ), schema
+        assert new_reading.other_members == old_reading.other_members, schema
+        placement = "beside" if schema == 1 else "above"
+        expected = expected_fixture_hints(source_reading, placement, limit=1)
+        assert new_reading.hints == old_reading.hints == expected, schema
         assert snapshot(source) == source_before, source
         assert snapshot(profile) == profile_before, profile
         print(
-            f"Schema {schema} matched and passed EPUBCheck on both images: {result[0]}"
+            f"Schema {schema} preserved reader settings and source text and passed "
+            f"EPUBCheck with {len(old_reading.hints)} previous / "
+            f"{len(new_reading.hints)} candidate hints."
         )
 
 
@@ -173,6 +187,7 @@ def compare_receivers(previous: str, candidate: str, root: Path, fixture: Path) 
         _counts(report, completed=1, skipped=0, ignored=0, failed=0)
         assert snapshot(source) == original_before, source
         validate(previous, copy)
+        previous_reading = fixture_reading(copy)
         previous_copy = snapshot(copy)
 
     with receiver(candidate, inputs, outputs) as url:
@@ -185,6 +200,12 @@ def compare_receivers(previous: str, candidate: str, root: Path, fixture: Path) 
         assert status == 200, report
         _counts(report, completed=1, skipped=0, ignored=0, failed=0)
         validate(candidate, new_copy)
+        original = fixture_reading(new_source)
+        imported = fixture_reading(new_copy)
+        assert imported.chapter == previous_reading.chapter == original.chapter
+        assert imported.other_members == previous_reading.other_members
+        assert previous_reading.hints.items() <= imported.hints.items()
+        assert imported.hints == expected_fixture_hints(original, "above")
         assert snapshot(source) == original_before, source
         assert snapshot(copy) == previous_copy, copy
         assert snapshot(new_source) == new_before, new_source
