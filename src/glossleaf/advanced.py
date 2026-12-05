@@ -5,10 +5,10 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from collections import defaultdict
 from collections.abc import Callable, MutableMapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
-from math import ceil
 
 from glossleaf.archive import Book, parse_xhtml
 from glossleaf.book_budget import BookBudget, Limits, Price
@@ -28,7 +28,7 @@ from glossleaf.openrouter import OpenRouter, OpenRouterConfig
 from glossleaf.provider_messages import messages_dispatch
 from glossleaf.render import AnnotationPlan, Candidate, TextSlot, _groups, validate_plan
 from glossleaf.responses import ResponsesClient, responses_dispatch
-from glossleaf.selection import _DENSITY_WORDS_PER_HINT, _WORD, Hint
+from glossleaf.selection import _WORD, Hint, hint_capacity
 
 
 @dataclass(frozen=True)
@@ -185,7 +185,10 @@ def resolve_advanced(
     transport_start = transport_count() if callable(transport_count) else None
     validate_plan(book, plan)
     stored = {} if cache is None else cache
-    candidates = list(plan.candidates)
+    by_slot: dict[tuple[str, int], list[Candidate]] = defaultdict(list)
+    for candidate in plan.candidates:
+        by_slot[candidate.chapter, candidate.slot_index].append(candidate)
+    candidates: list[Candidate] = []
     requests = 0
     provider_accepted = 0
     fallbacks = 0
@@ -193,7 +196,8 @@ def resolve_advanced(
     discoveries = 0
     provider_skipped = 0
     unavailable_or_invalid = 0
-    words = 0
+    selection_limited = 0
+    words_seen = 0
     seen_phrases: set[str] = set()
 
     for chapter in dict.fromkeys(book.chapters):
@@ -201,14 +205,19 @@ def resolve_advanced(
         slot_offset = 0
         for group in _groups(root):
             text = "".join(slot.value for slot in group)
-            words += len(_WORD.findall(text))
+            words_seen += len(_WORD.findall(text))
+            capacity = hint_capacity(plan.profile, words_seen)
+            remaining = None if capacity is None else max(0, capacity - len(candidates))
             group_end = slot_offset + len(group)
             group_candidates = [
-                item
-                for item in candidates
-                if item.chapter == chapter
-                and slot_offset <= item.slot_index < group_end
+                candidate
+                for slot_index in range(slot_offset, group_end)
+                for candidate in by_slot.get((chapter, slot_index), ())
             ]
+            if remaining == 0:
+                selection_limited += len(group_candidates)
+                slot_offset = group_end
+                continue
             candidate_span = partial(
                 _absolute_span, slots=group, slot_offset=slot_offset
             )
@@ -270,41 +279,25 @@ def resolve_advanced(
                         provider_skipped += 1
                     else:
                         unavailable_or_invalid += 1
-            candidates = [
-                item
-                for item in candidates
-                if not (
-                    item.chapter == chapter
-                    and slot_offset <= item.slot_index < group_end
-                )
-            ]
             if clipped:
                 resolved = prefer_phrases([*clipped, *resolved], candidate_span)
-            candidates.extend(resolved)
+            resolved.sort(key=lambda item: (item.slot_index, item.hint.start))
+            if remaining is not None:
+                selection_limited += max(0, len(resolved) - remaining)
+            candidates.extend(resolved[:remaining])
             slot_offset = group_end
-
-    # The local selector's cap governs the combined word and expression plan.
-    capacity = max(1, ceil(words / _DENSITY_WORDS_PER_HINT[plan.profile.density]))
-    chapter_order = {
-        path: index for index, path in enumerate(dict.fromkeys(book.chapters))
-    }
-    candidates = sorted(
-        candidates,
-        key=lambda item: (
-            chapter_order[item.chapter],
-            item.slot_index,
-            item.hint.start,
-        ),
-    )[:capacity]
     result = replace(plan, candidates=tuple(candidates))
     omitted = max(0, len(plan.candidates) + discoveries - len(candidates))
-    selection_limits = max(0, omitted - provider_skipped - unavailable_or_invalid)
+    overlapping_or_clipped = max(
+        0, omitted - provider_skipped - unavailable_or_invalid - selection_limited
+    )
     reasons = tuple(
         (name, count)
         for name, count in (
             ("provider_skipped", provider_skipped),
             ("unavailable_or_invalid", unavailable_or_invalid),
-            ("selection_limit", selection_limits),
+            ("selection_limit", selection_limited),
+            ("overlapping_or_clipped", overlapping_or_clipped),
         )
         if count
     )

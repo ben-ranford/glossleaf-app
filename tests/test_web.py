@@ -447,7 +447,7 @@ def test_revision_and_zero_hints(server: web.ReaderServer) -> None:
         words = [c.hint.lemma for c in plan.candidates]
     status, body = post(server, url + "/preview", {"known_words": words})
     assert status == 200 and json.loads(body)["count"] == 0
-    assert "higher density" in json.loads(body)["message"]
+    assert "reading level" in json.loads(body)["message"]
     assert (
         post(server, url + "/export", {"revision": json.loads(body)["revision"]})[0]
         == 422

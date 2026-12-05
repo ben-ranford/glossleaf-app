@@ -206,10 +206,13 @@ def _profile_from_args(args: argparse.Namespace) -> Profile:
             hint_type=args.hint_type or profile.hint_type,
             language=args.language or profile.language,
         )
-    if args.density or args.placement:
+    if args.density or args.placement or args.max_hints is not None:
         profile = replace(
             profile,
             density=args.density or profile.density,
+            max_hints=(
+                args.max_hints if args.max_hints is not None else profile.max_hints
+            ),
             placement=args.placement or profile.placement,
         )
     if (
@@ -308,6 +311,8 @@ def _annotate(
                 reading_level=profile.reading_level,
                 density=profile.density,
             )
+        if profile.max_hints is not None:
+            report["max_hints"] = profile.max_hints
         if profile.advanced is not None:
             report.update(
                 advanced=profile.advanced.enabled,
@@ -537,7 +542,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="English definition or target-language equivalent",
     )
     annotate.add_argument("--language", help="Target language tag for translations")
-    annotate.add_argument("--density", choices=("sparse", "standard", "dense"))
+    annotate.add_argument(
+        "--density",
+        choices=("unlimited", "sparse", "standard", "dense"),
+        help="Set hint spacing. The default is unlimited unless a profile sets it.",
+    )
+    annotate.add_argument(
+        "--max-hints",
+        type=int,
+        help="Maximum hint placements per book (default: unlimited).",
+    )
     annotate.add_argument("--placement", choices=("above", "beside"))
     annotate.add_argument(
         "--advanced", action="store_true", help="Opt in to configured Advanced hints."

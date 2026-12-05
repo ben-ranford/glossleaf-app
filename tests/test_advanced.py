@@ -18,6 +18,7 @@ from glossleaf.advanced import (
 )
 from glossleaf.book_budget import BudgetExceeded
 from glossleaf.expressions import Expression
+from glossleaf.lmstudio import LMStudio
 from glossleaf.render import TextSlot, apply_plan, plan_book
 from glossleaf.responses import ResponsesClient, ResponsesReply
 from glossleaf.selection import (
@@ -32,7 +33,6 @@ def _profile(**advanced: Any) -> Profile:
     return Profile(
         schema_version=3,
         reading_level="A1",
-        density="dense",
         advanced=AdvancedSettings(enabled=True, **advanced),
     )
 
@@ -103,8 +103,57 @@ def test_contextual_result_reuses_validated_plan_and_cache() -> None:
     apply_plan(book, first.plan)
 
 
+@pytest.mark.parametrize(
+    "limits",
+    [{"density": "sparse"}, {"max_hints": 1}, {"density": "dense", "max_hints": 1}],
+)
+def test_only_validated_hints_use_reader_limits(limits: dict[str, Any]) -> None:
+    book = publication(
+        "<body><p>We were outmaneuvered.</p><p>They obfuscated the record "
+        "and the issue was ineluctable.</p></body>"
+    )
+    first_chapter = book.entries[book.chapters[0]]
+    book.entries["subsequent.xhtml"] = replace(
+        first_chapter,
+        data=first_chapter.data.replace(
+            b"<p>We were outmaneuvered.</p><p>They obfuscated the record "
+            b"and the issue was ineluctable.</p>",
+            b"<p>They were recalcitrant.</p>",
+        ),
+    )
+    book = replace(book, chapters=(*book.chapters, "subsequent.xhtml"))
+    profile = replace(_profile(), reading_level="B1", **limits)
+    plan = plan_book(book, profile)
+    assert [item.hint.word for item in plan.candidates] == [
+        "outmaneuvered",
+        "obfuscated",
+        "ineluctable",
+        "recalcitrant",
+    ]
+    attempts: list[str] = []
+
+    def dispatch(payload: dict[str, object]) -> str:
+        terms = payload["terms"]
+        assert isinstance(terms, list)
+        attempts.extend(term["phrase"] for term in terms)
+        if terms[0]["phrase"] == "outmaneuvered":
+            return json.dumps(
+                {"records": [{"id": terms[0]["id"], "gloss": None, "skip": True}]}
+            )
+        return _records(payload)
+
+    result = resolve_advanced(book, plan, dispatch=dispatch, model="test-model")
+
+    assert [item.hint.word for item in result.plan.candidates] == ["obfuscated"]
+    assert attempts == ["outmaneuvered", "obfuscated", "ineluctable"]
+    assert result.omission_reason_counts == {
+        "provider_skipped": 1,
+        "selection_limit": 2,
+    }
+
+
 def test_bad_response_omits_hints_and_never_changes_source() -> None:
-    book = publication("<body><p>An eddy spun in the water.</p></body>")
+    book = publication("<body><p>An eddy in the water.</p></body>")
     plan = plan_book(book, _profile())
     plan = replace(
         plan,
@@ -128,9 +177,7 @@ def test_bad_response_omits_hints_and_never_changes_source() -> None:
     assert book.entries == original
 
 
-def test_colloquial_quote_replaces_overlapping_word_and_uses_normal_gloss_path() -> (
-    None
-):
+def test_colloquial_quote_and_nonoverlapping_word_both_get_hints() -> None:
     book = publication(
         "<body><p>He spat the dummy when the eddy changed the rules "
         "in the river.</p></body>"
@@ -159,16 +206,17 @@ def test_colloquial_quote_replaces_overlapping_word_and_uses_normal_gloss_path()
         book, plan, dispatch=dispatch, valid_script=lambda _: True, model="test-model"
     )
     assert [candidate.hint.word for candidate in result.plan.candidates] == [
-        "spat the dummy"
+        "spat the dummy",
+        "eddy",
     ]
     assert result.plan.candidates[0].hint.text == "context spat the dummy"
     assert [item.get("task") for item in calls] == ["discover", None]
-    assert (result.requests, result.discoveries, result.skipped_count) == (2, 1, 1)
-    assert result.omission_reason_counts == {"selection_limit": 1}
+    assert (result.requests, result.discoveries, result.skipped_count) == (2, 1, 0)
+    assert result.omission_reason_counts == {}
 
 
 def test_budget_rejection_does_not_count_a_provider_request() -> None:
-    book = publication("<body><p>An eddy spun in water.</p></body>")
+    book = publication("<body><p>An eddy in water.</p></body>")
     plan = plan_book(book, _profile())
     plan = replace(
         plan,
@@ -210,7 +258,7 @@ def test_advanced_profile_validation() -> None:
         _profile(provider="other")
     values = (
         ("request_limit", "3"),
-        ("time_limit_seconds", None),
+        ("time_limit_seconds", 1.5),
         ("cost_limit_nanodollars", True),
     )
     for name, value in values:
@@ -335,6 +383,52 @@ def test_local_provider_uses_its_own_budget_and_cache_identity(
         build_provider_dispatch(plan)
 
 
+@pytest.mark.parametrize("request_limit", [None, 2])
+def test_lmstudio_resolves_entire_book_by_default_and_honors_explicit_limits(
+    monkeypatch: pytest.MonkeyPatch, request_limit: int | None
+) -> None:
+    monkeypatch.delenv("GLOSSLEAF_LMSTUDIO_BASE_URL", raising=False)
+    monkeypatch.delenv("GLOSSLEAF_LMSTUDIO_OUTPUT_TOKENS", raising=False)
+    passages = (
+        ("An eddy in water.", "eddy"),
+        ("Silt in the river.", "Silt"),
+        ("A lantern lit the tent.", "tent"),
+        ("It was narrow.", "narrow"),
+    )
+    book = publication(
+        "<body>" + "".join(f"<p>{text}</p>" for text, _ in passages) + "</body>"
+    )
+    plan = plan_book(
+        book, _profile(provider="lmstudio", model="reader", request_limit=request_limit)
+    )
+    # Empty glosses require the provider, exposing any silent book limit.
+    plan = replace(
+        plan,
+        candidates=tuple(
+            replace(candidate, hint=replace(candidate.hint, text=""))
+            for candidate in plan.candidates
+        ),
+    )
+    excerpts: list[str] = []
+
+    def send(client: LMStudio, body: bytes, timeout: float) -> ResponsesReply:
+        assert timeout == 60
+        payload = json.loads(json.loads(body)["messages"][1]["content"])
+        excerpts.append(payload["excerpt"])
+        return ResponsesReply(_records(payload), 10, 5, None)
+
+    monkeypatch.setattr(LMStudio, "_send_with_timeout", send)
+    dispatch, model = build_provider_dispatch(plan)
+    result = resolve_advanced(book, plan, dispatch=dispatch, model=model)
+
+    expected = passages[:request_limit]
+    assert [candidate.hint.word for candidate in result.plan.candidates] == [
+        word for _, word in expected
+    ]
+    assert result.provider_requests == len(expected)
+    assert excerpts == [text for text, _ in expected]
+
+
 @pytest.mark.parametrize(
     "settings",
     [
@@ -421,8 +515,9 @@ def test_configured_responses_route_dispatches_stateless_messages(
     monkeypatch.setenv(cap, "20000000")
     dispatch, model = build_provider_dispatch(plan)
     assert model == "reader-model"
-    assert dispatch({"excerpt": "An eddy."}) == '{"records":[]}'
-    assert dispatch.provider_requests() == 1  # type: ignore[attr-defined]
+    for _ in range(4):
+        assert dispatch({"excerpt": "An eddy."}) == '{"records":[]}'
+    assert dispatch.provider_requests() == 4  # type: ignore[attr-defined]
     if provider == "openai":
         monkeypatch.delenv("GLOSSLEAF_OPENAI_MODEL")
         with pytest.raises(ValueError, match="Configure a model"):

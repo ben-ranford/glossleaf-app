@@ -13,9 +13,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+from dataclasses import dataclass
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import TextIO
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 from e2e_chaptarr import exercise as exercise_chaptarr
 from e2e_lmstudio_stub import LMStudioStub
@@ -68,45 +71,155 @@ def invoke_browser(url: str, fixture: Path, downloads: Path, engine: str) -> Non
 
 
 def saved_profiles(directory: Path) -> tuple[Path, Path, Path]:
-    """Return profiles covering each schema accepted by Glossleaf 0.3.0."""
+    """Create representative saved files with the legacy density setting."""
+    beside = directory / "saved-beside.toml"
+    levelled = directory / "saved-levelled.toml"
     advanced = directory / "saved-advanced.toml"
+    beside.write_text(
+        'schema_version = 1\nlanguage = "en"\nplacement = "beside"\n'
+        'density = "sparse"\nknown_words = []\n',
+        encoding="utf-8",
+    )
+    levelled.write_text(
+        'schema_version = 2\nlanguage = "en"\nreading_level = "A1"\n'
+        'placement = "above"\ndensity = "sparse"\nknown_words = []\n',
+        encoding="utf-8",
+    )
     advanced.write_text(
-        'schema_version = 3\nreading_level = "A1"\n'
+        'schema_version = 3\nreading_level = "A1"\ndensity = "sparse"\n'
         '[advanced]\nenabled = false\nprovider = "lmstudio"\nmodel = "saved-model"\n',
         encoding="utf-8",
     )
-    return (
-        ROOT / "profiles/reader-beside.toml",
-        ROOT / "profiles/reader-level-a1.toml",
-        advanced,
+    return beside, levelled, advanced
+
+
+XHTML = "{http://www.w3.org/1999/xhtml}"
+XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+FIXTURE_GLOSSES = {
+    "eddy": "swirl",
+    "silt": "fine river mud",
+    "slackened": "became less tight",
+}
+
+
+@dataclass(frozen=True)
+class FixtureHint:
+    placement: str
+    gloss: str
+    language: str | None
+    xml_language: str | None
+
+
+@dataclass(frozen=True)
+class FixtureReading:
+    chapter: bytes
+    hints: dict[tuple[int, int], FixtureHint]
+    other_members: dict[str, bytes]
+
+
+def fixture_reading(path: Path) -> FixtureReading:
+    """Record each hint at its source paragraph and end offset, then remove it."""
+    with ZipFile(path) as book:
+        chapter = ElementTree.fromstring(book.read("control.xhtml"))
+        other_members = {
+            name: book.read(name) for name in book.namelist() if name != "control.xhtml"
+        }
+    hints: dict[tuple[int, int], FixtureHint] = {}
+    for index, paragraph in enumerate(chapter.iter(f"{XHTML}p")):
+        offset = len(paragraph.text or "")
+        previous: ElementTree.Element | None = None
+        for child in list(paragraph):
+            tail = child.tail or ""
+            if child.tag == f"{XHTML}ruby":
+                base = child.text or ""
+                gloss = child.find(f"{XHTML}rt")
+                assert base and len(child) == 1 and gloss is not None
+                assert gloss.text and not len(gloss) and not gloss.tail
+                hint = FixtureHint(
+                    "above", gloss.text, gloss.get("lang"), gloss.get(XML_LANG)
+                )
+            elif child.tag == f"{XHTML}span" and child.get("class") == "glossleaf-hint":
+                base = ""
+                gloss_text = child.text or ""
+                assert gloss_text.startswith(" (") and gloss_text.endswith(")")
+                assert not len(child)
+                hint = FixtureHint(
+                    "beside", gloss_text[2:-1], child.get("lang"), child.get(XML_LANG)
+                )
+            else:
+                offset += sum(map(len, child.itertext())) + len(tail)
+                previous = child
+                continue
+            offset += len(base)
+            assert (index, offset) not in hints
+            hints[index, offset] = hint
+            paragraph.remove(child)
+            if previous is None:
+                paragraph.text = (paragraph.text or "") + base + tail
+            else:
+                previous.tail = (previous.tail or "") + base + tail
+            offset += len(tail)
+    assert chapter.find(f".//{XHTML}ruby") is None
+    assert chapter.find(f".//{XHTML}span[@class='glossleaf-hint']") is None
+    return FixtureReading(ElementTree.tostring(chapter), hints, other_members)
+
+
+def expected_fixture_hints(
+    source: FixtureReading, placement: str, limit: int | None = None
+) -> dict[tuple[int, int], FixtureHint]:
+    chapter = ElementTree.fromstring(source.chapter)
+    hints = {}
+    for index, paragraph in enumerate(chapter.iter(f"{XHTML}p")):
+        text = "".join(paragraph.itertext())
+        for word, gloss in FIXTURE_GLOSSES.items():
+            # A line break follows "slackened" with no whitespace in itertext().
+            start = text.find(word)
+            if start >= 0:
+                hints[index, start + len(word)] = FixtureHint(
+                    placement, gloss, "en", "en"
+                )
+    assert len(hints) == len(FIXTURE_GLOSSES)
+    return dict(sorted(hints.items())[:limit])
+
+
+def verify_fixture_conversion(
+    cli: Path,
+    fixture: Path,
+    output: Path,
+    expected: dict[str, object],
+    *options: str | Path,
+    limit: int | None = None,
+) -> None:
+    source = fixture.read_bytes()
+    original = fixture_reading(fixture)
+    conversion = subprocess.run(
+        [cli, "annotate", fixture, "--output", output, "--json", *options],
+        check=True,
+        capture_output=True,
+        text=True,
     )
+    expected_hints = expected_fixture_hints(original, str(expected["placement"]), limit)
+    report = json.loads(conversion.stdout)
+    for key, value in {
+        "status": "completed",
+        "validator": "passed",
+        "hints": len(expected_hints),
+        **expected,
+    }.items():
+        if report[key] != value:
+            raise RuntimeError(f"{output.name} changed {key}: {report[key]!r}")
+    epubcheck(output)
+    reading = fixture_reading(output)
+    assert reading.chapter == original.chapter, output
+    assert reading.hints == expected_hints, (output, reading.hints)
+    assert fixture.read_bytes() == source, fixture
 
 
 def verify_saved_profiles(cli: Path, fixture: Path, directory: Path) -> None:
-    source = fixture.read_bytes()
-    for schema, profile in enumerate(saved_profiles(directory), start=1):
+    profiles = saved_profiles(directory)
+    for schema, profile in enumerate(profiles, start=1):
         original_profile = profile.read_bytes()
-        output = directory / f"profile-{schema}.epub"
-        conversion = subprocess.run(
-            [
-                cli,
-                "annotate",
-                fixture,
-                "--profile",
-                profile,
-                "--output",
-                output,
-                "--json",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        report = json.loads(conversion.stdout)
-        expected = {
-            "status": "completed",
-            "validator": "passed",
-            "hints": 1,
+        expected: dict[str, object] = {
             "profile_version": schema,
             "placement": "beside" if schema == 1 else "above",
             "language": "en",
@@ -115,14 +228,51 @@ def verify_saved_profiles(cli: Path, fixture: Path, directory: Path) -> None:
             expected.update(reading_level="A1", hint_type="define", density="sparse")
         if schema == 3:
             expected.update(advanced=False, advanced_provider="lmstudio")
-        for key, value in expected.items():
-            if report[key] != value:
-                raise RuntimeError(
-                    f"Saved profile schema {schema} changed {key}: {report[key]!r}"
-                )
-        epubcheck(output)
-        if fixture.read_bytes() != source or profile.read_bytes() != original_profile:
-            raise RuntimeError(f"Saved profile schema {schema} changed its input")
+        verify_fixture_conversion(
+            cli,
+            fixture,
+            directory / f"profile-{schema}.epub",
+            expected,
+            "--profile",
+            profile,
+            limit=1,
+        )
+        assert profile.read_bytes() == original_profile, profile
+
+    levelled = profiles[1]
+    original_profile = levelled.read_bytes()
+    expected = {
+        "profile_version": 2,
+        "placement": "above",
+        "language": "en",
+        "reading_level": "A1",
+        "hint_type": "define",
+        "density": "unlimited",
+    }
+    verify_fixture_conversion(
+        cli,
+        fixture,
+        directory / "profile-unlimited.epub",
+        expected,
+        "--profile",
+        levelled,
+        "--density",
+        "unlimited",
+    )
+    verify_fixture_conversion(
+        cli,
+        fixture,
+        directory / "profile-maximum.epub",
+        {**expected, "max_hints": 2},
+        "--profile",
+        levelled,
+        "--density",
+        "unlimited",
+        "--max-hints",
+        "2",
+        limit=2,
+    )
+    assert levelled.read_bytes() == original_profile, levelled
 
 
 def main() -> None:
@@ -182,14 +332,12 @@ def main() -> None:
         if folder_output.exists():
             raise RuntimeError("Folder dry run created an output directory")
 
-        annotated = root / "annotated.epub"
-        subprocess.run(
-            [cli, "annotate", fixture, "--output", annotated, "--density", "dense"],
-            check=True,
+        verify_fixture_conversion(
+            cli,
+            fixture,
+            root / "annotated.epub",
+            {"profile_version": 1, "placement": "above", "language": "en"},
         )
-        if hashlib.sha256(fixture.read_bytes()).digest() != original_hash:
-            raise RuntimeError("Installed CLI changed the original EPUB")
-        epubcheck(annotated)
         verify_saved_profiles(cli, fixture, root)
 
         subprocess.run(

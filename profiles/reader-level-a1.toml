@@ -1,7 +1,6 @@
-# Schema version 2 separates English reading level from hint density and placement.
+# Schema version 2 separates English reading level from placement.
 schema_version = 2
 language = "en"
 reading_level = "A1"
 placement = "above"
-density = "sparse"
 known_words = []

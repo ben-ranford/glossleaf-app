@@ -95,6 +95,8 @@ Open **Advanced hints** to choose a provider route. Choose **Target language** i
 
 ## Annotate a book
 
+The default has no hint count or density limit. For example, add `--max-hints 100` for at most 100 hints per book, or `--density sparse` for about one hint per 150 words. You can combine them. Use `--density unlimited` to override a saved spacing preference. The web interface offers both controls under **Hints**.
+
 ```sh
 glossleaf annotate book.epub --output book.annotated.epub --profile profiles/reader.toml
 ```
@@ -102,7 +104,7 @@ glossleaf annotate book.epub --output book.annotated.epub --profile profiles/rea
 Glossleaf 1.0 accepts saved profiles with schema versions 1, 2 and 3. Use
 your existing profile file with `--profile`.
 
-Leave out `--profile` for sparse, above-word hints. Use `profiles/reader-beside.toml` for inline hints. Set `density` and `known_words` in a copy of either profile. Use `profiles/reader-level-a1.toml` as a schema 2 example. It adds a `reading_level` from A1 to C2 while keeping level, density and placement separate. Levelled profiles use the CEFR-J A1–B2 and Octanove C1–C2 word lists, plus Glossleaf’s context-specific words and phrases. A B1 profile considers B2, C1 and C2 vocabulary. See [vocabulary data](docs/data.md).
+Leave out `--profile` for above-word hints. Use `profiles/reader-beside.toml` for inline hints. Set `known_words` in a copy of either profile. Use `profiles/reader-level-a1.toml` as a schema 2 example. It adds a `reading_level` from A1 to C2 while keeping level and placement separate. Levelled profiles use the CEFR-J A1–B2 and Octanove C1–C2 word lists, plus Glossleaf’s context-specific words and phrases. A B1 profile considers B2, C1 and C2 vocabulary. See [vocabulary data](docs/data.md).
 
 Choose **Define** for a plain-English explanation or **Translate** for a short equivalent in another language. For example, this command adds Spanish hints to words and expressions above an A2 reading level.
 
@@ -110,7 +112,7 @@ Choose **Define** for a plain-English explanation or **Translate** for a short e
 glossleaf annotate book.epub --output book.es.epub --level A2 --hint-type translate --language es
 ```
 
-Save these choices in a profile like [reader-spanish.toml](profiles/reader-spanish.toml). Define keeps the saved target language for your next translation. Use `--density` to change the hint count and `--placement beside` to put hints after words. Simplified Chinese has an extended offline dictionary. Other languages have local hints for the original vocabulary and can use an explicitly selected provider for additional graded words. The CLI skips unavailable translations.
+Save these choices in a profile like [reader-spanish.toml](profiles/reader-spanish.toml). Define keeps the saved target language for your next translation. Glossleaf annotates qualifying words throughout the book. Use `--placement beside` to put hints after words. Simplified Chinese has an extended offline dictionary. Other languages have local hints for the original vocabulary and can use an explicitly selected provider for additional graded words. The CLI skips unavailable translations.
 
 ## Annotate a folder
 
@@ -132,7 +134,7 @@ fails, Glossleaf reports the filename, continues with the others, and exits
 with a nonzero status.
 
 Add `--advanced-provider lmstudio` to choose one model for the whole folder.
-Each book gets its own request budget. For an unattended run, pass a model ID
+Local models can process the whole book. To set your own per-book budget, use `request_limit` and `time_limit_seconds` in the profile’s `[advanced]` section. For an unattended run, pass a model ID
 from `glossleaf models` with `--model`.
 
 ## Advanced contextual hints

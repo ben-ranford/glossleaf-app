@@ -108,7 +108,7 @@ def test_suppresses_repeats_across_text_runs() -> None:
     assert selector.choose("Another eddy spun in the river.") == []
 
 
-def test_repetition_is_rejected_when_density_allows_another_candidate() -> None:
+def test_repetition_is_rejected_across_short_runs() -> None:
     selector = Selector(Profile(density="dense"), frequency=low_frequency)
     filler = " ".join("ordinary" for _ in range(35))
 
@@ -141,28 +141,96 @@ def test_preserves_source_spans_and_source_order() -> None:
     assert [text[hint.start : hint.end] for hint in hints] == ["eddy", "silt"]
 
 
-def test_density_bounds_selection() -> None:
-    text = (
-        "An eddy spun in the water. "
-        + "ordinary " * 30
-        + "Brown silt settled in the river."
+@pytest.mark.parametrize("schema_version", [1, 2, 3])
+def test_keeps_all_eligible_words_by_default(schema_version: int) -> None:
+    profile = Profile(
+        schema_version=schema_version,
+        reading_level=None if schema_version == 1 else "A1",
+    )
+    text = "An eddy spun in the water. Fine silt settled in the river."
+
+    selector = Selector(profile, frequency=low_frequency)
+
+    assert [hint.word for hint in selector.choose(text)] == ["eddy", "silt"]
+
+
+def test_keeps_later_hints_across_short_runs() -> None:
+    selector = Selector(Profile(), frequency=low_frequency)
+
+    assert [hint.word for hint in selector.choose("An eddy spun in the water.")] == [
+        "eddy"
+    ]
+    assert [
+        hint.word for hint in selector.choose("Fine silt settled in the river.")
+    ] == ["silt"]
+
+
+@pytest.mark.parametrize("schema_version", [1, 2, 3])
+def test_explicit_max_hints_caps_distinct_words_across_runs(
+    schema_version: int,
+) -> None:
+    profile = Profile(
+        schema_version=schema_version,
+        reading_level=None if schema_version == 1 else "A1",
+        max_hints=1,
+    )
+    selector = Selector(profile, frequency=low_frequency)
+
+    assert [hint.word for hint in selector.choose("An eddy spun in the water.")] == [
+        "eddy"
+    ]
+    assert not selector.choose("ordinary " * 150 + "Fine silt settled in the river.")
+
+
+def test_explicit_density_applies_across_calls() -> None:
+    selector = Selector(Profile(density="dense"), frequency=low_frequency)
+
+    assert [hint.word for hint in selector.choose("An eddy spun in the water.")] == [
+        "eddy"
+    ]
+    assert not selector.choose("Fine silt settled in the river.")
+    assert [
+        hint.word
+        for hint in selector.choose(
+            "ordinary " * 35 + "Fine silt settled in the river."
+        )
+    ] == ["silt"]
+
+
+def test_density_and_max_hints_apply_together() -> None:
+    profile = Profile(density="dense", max_hints=1)
+    selector = Selector(profile, frequency=low_frequency)
+    text = "An eddy spun in the water. " + "ordinary " * 35 + "Fine silt settled."
+
+    assert [hint.word for hint in selector.choose(text)] == ["eddy"]
+
+
+def test_advanced_selection_defers_limits_until_after_resolution() -> None:
+    profile = Profile(
+        schema_version=3,
+        reading_level="B1",
+        density="sparse",
+        max_hints=1,
+        language="zh-Hans",
+        hint_type="translate",
+        advanced=AdvancedSettings(enabled=True),
     )
 
-    assert (
-        len(Selector(Profile(density="sparse"), frequency=low_frequency).choose(text))
-        == 1
-    )
-    assert (
-        len(Selector(Profile(density="dense"), frequency=low_frequency).choose(text))
-        == 2
+    hints = Selector(profile).choose(
+        "We were outmaneuvered. They obfuscated the report."
     )
 
+    assert [(hint.word, hint.text) for hint in hints] == [
+        ("outmaneuvered", ""),
+        ("obfuscated", ""),
+    ]
 
-def test_density_is_bounded_across_short_text_runs() -> None:
-    selector = Selector(Profile(density="sparse"), frequency=low_frequency)
 
-    selector.choose("An eddy spun in the water.")
-    assert selector.choose("Brown silt settled in the river.") == []
+def test_profile_reads_explicit_hint_limits(tmp_path: Path) -> None:
+    path = tmp_path / "reader.toml"
+    path.write_text('density = "sparse"\nmax_hints = 20\n', encoding="utf-8")
+
+    assert load_profile(path) == Profile(density="sparse", max_hints=20)
 
 
 def test_context_guards_match_whole_words() -> None:
@@ -341,7 +409,7 @@ def test_v2_prefers_an_overlapping_phrase_and_known_words_suppress_it() -> None:
     )
 
 
-def test_v2_keeps_density_and_repeat_rules_independent_of_level() -> None:
+def test_v2_suppresses_repeated_gloss_across_calls() -> None:
     text = "An eddy spun in the river. " + "ordinary " * 40 + "Brown silt settled."
     selector = Selector(
         Profile(schema_version=2, reading_level="A1", density="dense"),
@@ -363,6 +431,11 @@ def test_v2_keeps_density_and_repeat_rules_independent_of_level() -> None:
         {"placement": []},
         {"density": "many"},
         {"density": {}},
+        {"max_hints": True},
+        {"max_hints": 1.5},
+        {"max_hints": "3"},
+        {"max_hints": 0},
+        {"max_hints": -1},
         {"known_words": {"eddy"}},
     ],
 )

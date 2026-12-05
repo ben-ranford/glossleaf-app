@@ -197,3 +197,27 @@ def test_preflight_and_source_token_limits() -> None:
         dispatch=Replies(),
     )
     assert not result.requests
+
+
+def test_dense_passage_retries_smaller_batches_after_truncation() -> None:
+    terms = [SourceTerm(str(n), f"term{n}", "sense") for n in range(24)]
+    sizes = []
+
+    def dispatch(payload: dict[str, object]) -> str:
+        records = payload["terms"]
+        assert isinstance(records, list)
+        sizes.append(len(records))
+        if len(records) > 2:
+            return '{"records": ['
+        return json.dumps({"records": [row(item["id"], "hint") for item in records]})
+
+    result = resolve_passage(
+        " ".join(t.phrase for t in terms),
+        terms,
+        REQUEST,
+        cache={},
+        valid_script=accept,
+        dispatch=dispatch,
+    )
+    assert result.glosses == {t.identifier: "hint" for t in terms}
+    assert result.requests == len(sizes) and max(sizes) == 8 and min(sizes) == 2

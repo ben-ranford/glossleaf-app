@@ -265,8 +265,8 @@ class ReaderRequest(BaseHTTPRequestHandler):
         }
         if not plan.candidates:
             result["message"] = (
-                "No words qualified for hints. Try a higher density "
-                "or adjust your known words."
+                "No words qualified for hints. Check the reading level "
+                "and your known words."
             )
         return result
 

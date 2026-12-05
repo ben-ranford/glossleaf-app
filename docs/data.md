@@ -31,8 +31,7 @@ and three nonliteral senses, in 30 languages, with two scripts for Mandarin Chin
 machine-checked for its schema and output safety. Native-speaker review remains
 pending. The `offline` field describes local delivery only. A consumer must not
 advertise an unreviewed translation path as verified.
-Schema version 1 remains the original sparse English selector. It has no
-reader-level filter, which keeps existing profiles and outputs stable.
+Schema version 1 remains the original English dictionary selector. It has no reader-level filter.
 
 ## Reading levels
 
@@ -45,9 +44,8 @@ a rarer meaning. Glossleaf’s original context-specific entries take precedence
 and use the estimates in `difficulty-v1.json`.
 
 A B1 reader receives B2, C1 and C2 candidates. At C2 there is no higher band
-in these lists. Density limits frequency of hints. Known words and repeated
-lemmas suppress candidates. The profiles describe general English. Technical
-terms outside the lists need a separate source of difficulty ratings.
+in these lists. By default, Glossleaf sets no hint count or density limit. Set `density` to `sparse`, `standard` or `dense` to allow roughly one hint per 150, 80 or 35 words read, respectively. Set `max_hints` to a positive integer for a book-wide maximum. Both settings apply together when supplied. Known words and repeated
+lemmas suppress candidates. With a contextual provider, Glossleaf also considers uncommon words outside the lists, including inflected verbs at the start of a sentence. It uses their frequency in English and the reader’s level to select candidates. The provider can supply a hint for the meaning in the passage or skip the word.
 
 English definitions and Simplified Chinese equivalents use local glosses when
 available. A general dictionary gloss is withheld whenever WordNet records more
@@ -59,11 +57,7 @@ terms. See the [third-party notices](../THIRD_PARTY_NOTICES.md) for data sources
 and redistribution terms.
 
 With Advanced enabled, a dry run counts candidates before the provider sees
-them. The completed report counts hints that reached the book. The default
-budget allows three requests and 60 seconds per book. To give LM Studio more
-time to resolve ambiguous terms, save a profile such as the following and pass
-its path with `--profile`. The same limits apply separately to each book in a
-folder.
+them. The completed report counts hints that reached the book. Glossleaf processes eligible passages throughout the book. Paid routes enforce their configured cost budget. To set a request count or time budget yourself, use a profile like this one with `--profile`. Each book gets its own budget.
 
 ```toml
 schema_version = 3

@@ -41,5 +41,5 @@ glossleaf annotate --help
 Keep `$HOME/.local/bin` on your PATH in new terminals. Run `glossleaf-web` and open the local address it prints. Select **Try the sample**, compare the passage, then generate the annotated copy. To use your own DRM-free English EPUB from the command line, run this command.
 
 ```sh
-glossleaf annotate book.epub --output book.annotated.epub --level A1 --density dense
+glossleaf annotate book.epub --output book.annotated.epub --level A1
 ```
