@@ -124,3 +124,39 @@ def test_ambiguous_wordnet_spellings_require_contextual_resolution(
     profile = replace(translated(), advanced=AdvancedSettings(enabled=True))
     hints = Selector(profile).choose(text)
     assert [(hint.word, hint.text) for hint in hints] == [(word, "")]
+
+
+@pytest.mark.parametrize("word", ["stock", "stocks"])
+def test_common_graded_headwords_and_their_inflections_skip_hints(word: str) -> None:
+    profile = replace(translated(), advanced=AdvancedSettings(enabled=True))
+
+    hints = Selector(profile).choose(f"After we were outmaneuvered, the {word} fell.")
+
+    assert [(hint.word, hint.text) for hint in hints] == [("outmaneuvered", "")]
+
+
+def test_advanced_considers_unlisted_attested_words_across_passages() -> None:
+    text = "We were outmaneuvered. They obfuscated the report."
+    profile = translated()
+
+    assert Selector(profile).choose(text) == []
+
+    selector = Selector(replace(profile, advanced=AdvancedSettings(enabled=True)))
+    assert [(hint.word, hint.text) for hint in selector.choose(text)] == [
+        ("outmaneuvered", ""),
+        ("obfuscated", ""),
+    ]
+    assert selector.choose("We were again outmaneuvered.") == []
+
+
+def test_unlisted_candidates_skip_names_noise_and_known_words() -> None:
+    profile = replace(
+        translated(),
+        known_words=frozenset({"outmaneuvered"}),
+        advanced=AdvancedSettings(enabled=True),
+    )
+    text = "Marcellus was outmaneuvered by the azqbir. We were outmanoeuvred."
+
+    hints = Selector(profile).choose(text)
+
+    assert [(hint.word, hint.text) for hint in hints] == [("outmanoeuvred", "")]

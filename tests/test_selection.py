@@ -5,6 +5,7 @@ import pytest
 
 from glossleaf.selection import (
     AdvancedSettings,
+    Density,
     Profile,
     Selector,
     _default_frequency,
@@ -108,7 +109,7 @@ def test_suppresses_repeats_across_text_runs() -> None:
     assert selector.choose("Another eddy spun in the river.") == []
 
 
-def test_repetition_is_rejected_when_density_allows_another_candidate() -> None:
+def test_repetition_is_rejected_across_short_runs() -> None:
     selector = Selector(Profile(density="dense"), frequency=low_frequency)
     filler = " ".join("ordinary" for _ in range(35))
 
@@ -141,28 +142,30 @@ def test_preserves_source_spans_and_source_order() -> None:
     assert [text[hint.start : hint.end] for hint in hints] == ["eddy", "silt"]
 
 
-def test_density_bounds_selection() -> None:
-    text = (
-        "An eddy spun in the water. "
-        + "ordinary " * 30
-        + "Brown silt settled in the river."
+@pytest.mark.parametrize("density", ["sparse", "standard", "dense"])
+@pytest.mark.parametrize("schema_version", [1, 2, 3])
+def test_keeps_all_eligible_words(density: Density, schema_version: int) -> None:
+    profile = Profile(
+        schema_version=schema_version,
+        reading_level=None if schema_version == 1 else "A1",
+        density=density,
     )
+    text = "An eddy spun in the water. Fine silt settled in the river."
 
-    assert (
-        len(Selector(Profile(density="sparse"), frequency=low_frequency).choose(text))
-        == 1
-    )
-    assert (
-        len(Selector(Profile(density="dense"), frequency=low_frequency).choose(text))
-        == 2
-    )
+    selector = Selector(profile, frequency=low_frequency)
+
+    assert [hint.word for hint in selector.choose(text)] == ["eddy", "silt"]
 
 
-def test_density_is_bounded_across_short_text_runs() -> None:
+def test_keeps_later_hints_across_short_runs() -> None:
     selector = Selector(Profile(density="sparse"), frequency=low_frequency)
 
-    selector.choose("An eddy spun in the water.")
-    assert selector.choose("Brown silt settled in the river.") == []
+    assert [hint.word for hint in selector.choose("An eddy spun in the water.")] == [
+        "eddy"
+    ]
+    assert [
+        hint.word for hint in selector.choose("Fine silt settled in the river.")
+    ] == ["silt"]
 
 
 def test_context_guards_match_whole_words() -> None:
@@ -341,7 +344,7 @@ def test_v2_prefers_an_overlapping_phrase_and_known_words_suppress_it() -> None:
     )
 
 
-def test_v2_keeps_density_and_repeat_rules_independent_of_level() -> None:
+def test_v2_suppresses_repeated_gloss_across_calls() -> None:
     text = "An eddy spun in the river. " + "ordinary " * 40 + "Brown silt settled."
     selector = Selector(
         Profile(schema_version=2, reading_level="A1", density="dense"),

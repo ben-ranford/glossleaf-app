@@ -105,7 +105,7 @@ T = TypeVar("T")
 def prefer_phrases(
     candidates: Sequence[T], span: Callable[[T], tuple[int, int]]
 ) -> list[T]:
-    """Resolve overlapping source spans before applying density and repeat limits."""
+    """Keep the longest nonoverlapping source spans."""
     ranked = sorted(
         candidates, key=lambda item: (span(item)[0] - span(item)[1], span(item)[0])
     )

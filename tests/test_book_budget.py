@@ -16,7 +16,7 @@ def test_concurrent_reservation_and_reconciliation() -> None:
     book = BookBudget(LIMITS, PRICE)
 
     def receive(body: bytes, timeout: float) -> Reply:
-        assert body == b"payload" and 0 < timeout <= LIMITS.seconds
+        assert body == b"payload" and 0 < timeout <= 5
         entered.set()
         assert release.wait(3)
         return Reply("accepted", 10, 2)
@@ -97,6 +97,23 @@ def test_elapsed_time_before_and_after_dispatch() -> None:
     with pytest.raises(BudgetExceeded, match="time"):
         book.send(b"body", late)
     assert book.usage == (1, 10)
+
+
+def test_uncapped_book_can_continue_past_previous_deadline_and_request_count() -> None:
+    now = [0.0]
+    book = BookBudget(
+        replace(LIMITS, requests=None, seconds=None), Price(0, 0), clock=lambda: now[0]
+    )
+
+    def receive(body: bytes, timeout: float) -> Reply:
+        assert timeout == 60
+        now[0] += 20
+        return Reply("ok", 1, 1)
+
+    for _ in range(5):
+        assert book.send(b"x", receive) == "ok"
+    assert now[0] == 100
+    assert book.dispatched == 5
 
 
 def test_invalid_configuration() -> None:

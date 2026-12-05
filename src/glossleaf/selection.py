@@ -1,7 +1,7 @@
 """Deterministic, offline vocabulary hint selection.
 
-This module deliberately selects only entries in the published local lexicon. A
-frequency score makes an entry eligible, but cannot manufacture a gloss.
+Local hints require a published gloss. With Advanced mode enabled, uncommon
+words outside the graded list can also be sent for contextual resolution.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import tomllib
 from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from math import ceil
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -36,6 +35,7 @@ Placement = Literal["above", "beside"]
 Density = Literal["sparse", "standard", "dense"]
 ReadingLevel = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
 _WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+_UNLISTED_WORD = re.compile(r"(?<![\w'’-])[a-z]{5,}(?![\w'’-])")
 _ALLOWED_PROFILE_KEYS: Final = {
     "schema_version",
     "language",
@@ -50,7 +50,12 @@ _PROFILE_SCHEMA_VERSION: Final = 3
 _LEGACY_PROFILE_SCHEMA_VERSION: Final = 1
 DATA_VERSION: Final = 3
 _READING_LEVELS: Final = LEVELS
-_DENSITY_WORDS_PER_HINT: Final = {"sparse": 150, "standard": 80, "dense": 35}
+_DENSITIES: Final = {"sparse", "standard", "dense"}
+_COMMON_WORD_FREQUENCY: Final = 4.8
+# Zipf bounds for proposing unlisted forms to the provider. Require evidence the
+# form occurs in English, and narrow eligibility as the reader level rises.
+_UNLISTED_MIN_FREQUENCY: Final = 1.5
+_UNLISTED_MAX_FREQUENCY: Final = (3.0, 2.9, 2.8, 2.6, 2.4, 2.2)
 _REPEAT_DISTANCE_WORDS: Final = 120
 _MAX_HINT_LENGTH: Final = 32
 
@@ -95,10 +100,7 @@ class Profile:
             "beside",
         }:
             raise ValueError("placement must be 'above' or 'beside'")
-        if (
-            not isinstance(self.density, str)
-            or self.density not in _DENSITY_WORDS_PER_HINT
-        ):
+        if not isinstance(self.density, str) or self.density not in _DENSITIES:
             raise ValueError("density must be 'sparse', 'standard', or 'dense'")
         if not isinstance(self.known_words, frozenset) or not all(
             isinstance(word, str) for word in self.known_words
@@ -124,8 +126,8 @@ class AdvancedSettings:
     provider: Provider = "openrouter"
     colloquialisms: bool = False
     source_token_limit: int = 400
-    request_limit: int = 3
-    time_limit_seconds: int = 60
+    request_limit: int | None = None
+    time_limit_seconds: int | None = None
     cost_limit_nanodollars: int = 1_000_000
 
     model: str | None = None
@@ -145,22 +147,14 @@ class AdvancedSettings:
             or self.model != self.model.strip()
         ):
             raise ValueError("model must be a printable LM Studio model ID.")
-        numeric = (
-            self.source_token_limit,
-            self.request_limit,
-            self.time_limit_seconds,
-            self.cost_limit_nanodollars,
-        )
+        optional_limits = (self.request_limit, self.time_limit_seconds)
+        limits = (self.source_token_limit, self.cost_limit_nanodollars)
+        numeric = (*limits, *(value for value in optional_limits if value is not None))
         if not all(type(value) is int for value in numeric):
             raise ValueError("advanced limits must be integers")
         if not 1 <= self.source_token_limit <= 400:
             raise ValueError("advanced source_token_limit must be from 1 through 400")
-        if (
-            min(
-                self.request_limit, self.time_limit_seconds, self.cost_limit_nanodollars
-            )
-            <= 0
-        ):
+        if min(numeric) <= 0:
             raise ValueError("advanced limits must be positive")
 
 
@@ -243,8 +237,8 @@ def profile_from_settings(data: Mapping[str, Any]) -> Profile:
             model=raw_advanced.get("model"),
             colloquialisms=raw_advanced.get("colloquialisms", False),
             source_token_limit=raw_advanced.get("source_token_limit", 400),
-            request_limit=raw_advanced.get("request_limit", 3),
-            time_limit_seconds=raw_advanced.get("time_limit_seconds", 60),
+            request_limit=raw_advanced.get("request_limit"),
+            time_limit_seconds=raw_advanced.get("time_limit_seconds"),
             cost_limit_nanodollars=raw_advanced.get(
                 "cost_limit_nanodollars", 1_000_000
             ),
@@ -322,7 +316,6 @@ class Selector:
         )
         self._curated = {form for entry in self._lexicon for form in entry.forms}
         self._words_seen = 0
-        self._hints_emitted = 0
         self._last_selected_at: dict[str, int] = {}
 
     def choose(self, text: str, *, inline_boundaries: Sequence[int] = ()) -> list[Hint]:
@@ -336,61 +329,30 @@ class Selector:
             return self._choose_v1(text, inline_boundaries=inline_boundaries)
         return self._choose_v2(text, inline_boundaries=inline_boundaries)
 
-    def _maximum(self, text: str) -> int:
-        word_count = len(_WORD.findall(text))
-        allowed_total = max(
-            1,
-            ceil(
-                (self._words_seen + word_count)
-                / _DENSITY_WORDS_PER_HINT[self.profile.density]
-            ),
-        )
-        return max(0, allowed_total - self._hints_emitted)
-
     def _choose_v1(self, text: str, *, inline_boundaries: Sequence[int]) -> list[Hint]:
         matches = list(_WORD.finditer(text))
-        maximum = self._maximum(text)
         hints: list[Hint] = []
         for index, match in enumerate(matches):
-            if len(hints) >= maximum:
-                break
             hint = self._candidate(match, text, self._words_seen + index)
-            if hint is None:
-                continue
-            next_boundary = bisect_right(inline_boundaries, hint.start)
-            if (
-                next_boundary < len(inline_boundaries)
-                and inline_boundaries[next_boundary] < hint.end
-            ):
+            if hint is None or not self._is_placeable(hint, inline_boundaries):
                 continue
             hints.append(hint)
-            self._hints_emitted += 1
             self._last_selected_at[hint.lemma] = self._words_seen + index
         self._words_seen += len(matches)
         return hints
 
     def _choose_v2(self, text: str, *, inline_boundaries: Sequence[int]) -> list[Hint]:
         matches = list(_WORD.finditer(text))
-        maximum = self._maximum(text)
-        candidates = self._difficulty_candidates(text) if maximum else []
         positions = [match.start() for match in matches]
         hints: list[Hint] = []
-        selected_spans: list[tuple[int, int]] = []
-        for match, entry in candidates:
-            if len(hints) >= maximum:
-                break
-            if any(
-                match.start() < end and start < match.end()
-                for start, end in selected_spans
-            ):
+        for match, entry in self._difficulty_candidates(text):
+            if hints and match.start() < hints[-1].end:
                 continue
             word_position = bisect_right(positions, match.start() - 1)
             hint = self._candidate(match, text, self._words_seen + word_position, entry)
             if hint is None or not self._is_placeable(hint, inline_boundaries):
                 continue
             hints.append(hint)
-            selected_spans.append((hint.start, hint.end))
-            self._hints_emitted += 1
             self._last_selected_at[hint.lemma] = self._words_seen + word_position
         self._words_seen += len(matches)
         return hints
@@ -408,6 +370,7 @@ class Selector:
                 )
                 candidates.extend((match, entry) for match in pattern.finditer(text))
         if self._graded is not None and self.profile.reading_level is not None:
+            reader_level = LEVELS.index(self.profile.reading_level)
             for match, senses in self._graded.matches(text):
                 form = match.group().casefold()
                 if form in self._curated:
@@ -415,7 +378,7 @@ class Selector:
                 # A familiar spelling may have several parts of speech. Use its
                 # earliest attested level unless a curated sense supplies context.
                 level = senses[0].level
-                if LEVELS.index(level) <= LEVELS.index(self.profile.reading_level):
+                if LEVELS.index(level) <= reader_level:
                     continue
                 for sense in senses:
                     if sense.level != level:
@@ -433,6 +396,32 @@ class Selector:
                                 sense=f"profile:{sense.lemma}:{sense.pos}",
                                 catalogue=True,
                                 chinese=sense.chinese,
+                            ),
+                        )
+                    )
+            if self.profile.advanced and self.profile.advanced.enabled:
+                for match in _UNLISTED_WORD.finditer(text):
+                    form = match.group()
+                    if form in self._graded.words or form in self._curated:
+                        continue
+                    if not (
+                        _UNLISTED_MIN_FREQUENCY
+                        <= self._frequency(form)
+                        <= _UNLISTED_MAX_FREQUENCY[reader_level]
+                    ):
+                        continue
+                    candidates.append(
+                        (
+                            match,
+                            _LexiconEntry(
+                                lemma=form,
+                                forms=frozenset({form}),
+                                context_any=frozenset(),
+                                english_hint="",
+                                status="published",
+                                sentence_initial_safe=False,
+                                sense=f"unlisted:{form}",
+                                catalogue=True,
                             ),
                         )
                     )
@@ -490,10 +479,13 @@ class Selector:
             and word_position - last_position < _REPEAT_DISTANCE_WORDS
         ):
             return None
-        if (
-            not entry.catalogue
-            and " " not in normalized
-            and self._frequency(normalized) > 4.8
+        if " " not in normalized and (
+            self._frequency(normalized) > _COMMON_WORD_FREQUENCY
+            or (
+                entry.catalogue
+                and entry.lemma != normalized
+                and self._frequency(entry.lemma) > _COMMON_WORD_FREQUENCY
+            )
         ):
             return None
         if not entry.catalogue and not self._context_matches(entry, text, match):
