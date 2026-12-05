@@ -28,7 +28,7 @@ from glossleaf.openrouter import OpenRouter, OpenRouterConfig
 from glossleaf.provider_messages import messages_dispatch
 from glossleaf.render import AnnotationPlan, Candidate, TextSlot, _groups, validate_plan
 from glossleaf.responses import ResponsesClient, responses_dispatch
-from glossleaf.selection import Hint
+from glossleaf.selection import _WORD, Hint, hint_capacity
 
 
 @dataclass(frozen=True)
@@ -196,6 +196,8 @@ def resolve_advanced(
     discoveries = 0
     provider_skipped = 0
     unavailable_or_invalid = 0
+    selection_limited = 0
+    words_seen = 0
     seen_phrases: set[str] = set()
 
     for chapter in dict.fromkeys(book.chapters):
@@ -203,12 +205,19 @@ def resolve_advanced(
         slot_offset = 0
         for group in _groups(root):
             text = "".join(slot.value for slot in group)
+            words_seen += len(_WORD.findall(text))
+            capacity = hint_capacity(plan.profile, words_seen)
+            remaining = None if capacity is None else max(0, capacity - len(candidates))
             group_end = slot_offset + len(group)
             group_candidates = [
                 candidate
                 for slot_index in range(slot_offset, group_end)
                 for candidate in by_slot.get((chapter, slot_index), ())
             ]
+            if remaining == 0:
+                selection_limited += len(group_candidates)
+                slot_offset = group_end
+                continue
             candidate_span = partial(
                 _absolute_span, slots=group, slot_offset=slot_offset
             )
@@ -272,18 +281,22 @@ def resolve_advanced(
                         unavailable_or_invalid += 1
             if clipped:
                 resolved = prefer_phrases([*clipped, *resolved], candidate_span)
-            candidates.extend(
-                sorted(resolved, key=lambda item: (item.slot_index, item.hint.start))
-            )
+            resolved.sort(key=lambda item: (item.slot_index, item.hint.start))
+            if remaining is not None:
+                selection_limited += max(0, len(resolved) - remaining)
+            candidates.extend(resolved[:remaining])
             slot_offset = group_end
     result = replace(plan, candidates=tuple(candidates))
     omitted = max(0, len(plan.candidates) + discoveries - len(candidates))
-    overlapping_or_clipped = max(0, omitted - provider_skipped - unavailable_or_invalid)
+    overlapping_or_clipped = max(
+        0, omitted - provider_skipped - unavailable_or_invalid - selection_limited
+    )
     reasons = tuple(
         (name, count)
         for name, count in (
             ("provider_skipped", provider_skipped),
             ("unavailable_or_invalid", unavailable_or_invalid),
+            ("selection_limit", selection_limited),
             ("overlapping_or_clipped", overlapping_or_clipped),
         )
         if count

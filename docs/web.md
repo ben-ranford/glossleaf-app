@@ -17,7 +17,7 @@ forward it. Publish it only to a loopback host address, for example
 ## Convert a book
 
 1. Select **Try the Glossleaf sample**, drop a DRM-free English EPUB on the book chooser, or use the file control. The sample works with the local dictionary.
-2. Set the hint density and choose above or beside placement. Add any words you already know.
+2. Choose above or beside placement. Leave **Density** at **Unlimited** and **Maximum hints per book** empty to show all qualifying hints. Set either control to limit hints. Add any words you already know.
 3. Compare the original passage with the annotated preview. The hint count covers the whole book.
 4. Select **Generate and download EPUB**. Glossleaf applies the previewed selections and validates the result with EPUBCheck. Save the download under a new name.
 
@@ -59,7 +59,7 @@ after the first Advanced action. To switch providers or models after that,
 open the book again. Generate the EPUB only after the Advanced
 preview finishes.
 
-If the preview finds zero hints, try a higher density or a different book. The starter dictionary covers a limited set of English words and senses. A book with DRM, a fixed layout or an unsupported language needs a different source edition. If validation fails, the interface shows an error. After a job expires, select the source file again.
+If the preview finds zero hints, check the reading level and your known words. The starter dictionary covers a limited set of English words and senses. A book with DRM, a fixed layout or an unsupported language needs a different source edition. If validation fails, the interface shows an error. After a job expires, select the source file again.
 
 ### LM Studio from Docker
 
@@ -96,4 +96,4 @@ The computer running Glossleaf holds each upload in a private temporary director
 
 ## Check an installation
 
-Open the sample and preview it with sparse hints above the words. Change the placement to beside and check the same passage. Use the keyboard to move through the controls and generate a download. Open the copy in your reader and check both normal and large text. To check a book of your own, repeat with an English EPUB you have permission to convert. Run `epubcheck annotated.epub` against the downloaded file if you need a separate validation report.
+Open the sample and preview it with hints above the words. Change the placement to beside and check the same passage. Use the keyboard to move through the controls and generate a download. Open the copy in your reader and check both normal and large text. To check a book of your own, repeat with an English EPUB you have permission to convert. Run `epubcheck annotated.epub` against the downloaded file if you need a separate validation report.

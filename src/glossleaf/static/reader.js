@@ -77,6 +77,7 @@ function omissionSummary(preview) {
   const labels = /** @type {Record<string, string>} */ ({
     provider_skipped: "The provider skipped hints",
     unavailable_or_invalid: "Missing or invalid hints",
+    overlapping_or_clipped: "Overlapping hints or hints crossing an excerpt boundary",
     selection_limit: "Selection limit omitted hints",
   });
   return entries.length
@@ -113,7 +114,7 @@ function sourceFocusTarget() {
   if (!$("retry").hidden) {
     return $("retry");
   }
-  return $("comparison").hidden ? $("density") : $("comparison-heading");
+  return $("comparison").hidden ? $("placement") : $("comparison-heading");
 }
 
 /** @param {boolean} busy */
@@ -426,6 +427,7 @@ async function preview() {
     const profile = settingsFrom(
       new Map([
         ["density", select("density").value],
+        ["max-hints", input("max-hints").value],
         ["placement", select("placement").value],
         ["reading-level", select("reading-level").value],
         ["hint-type", select("hint-type").value],

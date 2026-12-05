@@ -1,6 +1,5 @@
-# Sparse English hints beside the annotated word.
+# English hints beside the annotated word.
 schema_version = 1
 language = "en"
 placement = "beside"
-density = "sparse"
 known_words = []

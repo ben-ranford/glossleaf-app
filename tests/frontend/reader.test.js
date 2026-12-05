@@ -87,7 +87,7 @@ describe("reader page", () => {
         count: 0,
         revision: "none",
         message:
-          "No words qualified for hints. Try a higher density or adjust your known words.",
+          "No words qualified for hints. Check the reading level and your known words.",
       }),
       response({
         before: "A swirl",
@@ -101,12 +101,12 @@ describe("reader page", () => {
     await settle();
     expect(document.querySelector("#export").hidden).toBe(true);
     expect(document.querySelector("#comparison").hidden).toBe(true);
-    expect(document.querySelector("#status").textContent).toContain("higher density");
-    const density = document.querySelector("#density");
-    expect(document.activeElement).toBe(density);
-    density.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(document.querySelector("#status").textContent).toContain("reading level");
+    const placement = document.querySelector("#placement");
+    expect(document.activeElement).toBe(placement);
+    placement.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
-    expect(document.activeElement).toBe(density);
+    expect(document.activeElement).toBe(placement);
     expect(document.querySelector(".glossleaf-hint")?.textContent).toBe(
       " (round water motion)",
     );
@@ -195,15 +195,15 @@ describe("reader page", () => {
     expect(comparison.hidden).toBe(false);
     expect(exportButton.hidden).toBe(false);
 
-    const density = document.querySelector("#density");
-    density.focus();
-    density.value = "dense";
-    density.dispatchEvent(new Event("change", { bubbles: true }));
+    const placement = document.querySelector("#placement");
+    placement.focus();
+    placement.value = "beside";
+    placement.dispatchEvent(new Event("change", { bubbles: true }));
     expect(comparison.hidden).toBe(true);
     expect(exportButton.hidden).toBe(true);
     finishRefresh(response({ error: "Preview unavailable." }, 503));
     await settle();
-    expect(document.activeElement).toBe(density);
+    expect(document.activeElement).toBe(placement);
     expect(comparison.hidden).toBe(true);
     expect(exportButton.hidden).toBe(true);
 
@@ -211,11 +211,11 @@ describe("reader page", () => {
     expect(retry.hidden).toBe(false);
     retry.focus();
     retry.click();
-    expect(density.disabled).toBe(true);
+    expect(placement.disabled).toBe(true);
     expect(comparison.hidden).toBe(true);
     expect(exportButton.hidden).toBe(true);
     expect(JSON.parse(fetch.mock.calls.at(-1)[1].body)).toMatchObject({
-      density: "dense",
+      placement: "beside",
     });
     const summary = document.querySelector("summary");
     summary.focus();
@@ -563,14 +563,13 @@ describe("reader page", () => {
     await settle();
     chooseSample();
     await settle();
-    document.querySelector("#density").value = "standard";
+    document.querySelector("#placement").value = "beside";
     document.querySelector("#settings").dispatchEvent(new Event("change"));
     await settle();
     const previewCall = fetch.mock.calls.at(-1);
     expect(previewCall[0]).toBe("/api/books/sample/preview");
     expect(JSON.parse(previewCall[1].body)).toMatchObject({
-      density: "standard",
-      placement: "above",
+      placement: "beside",
     });
     expect(document.querySelector("#export").hidden).toBe(false);
   });

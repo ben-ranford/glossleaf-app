@@ -33,7 +33,6 @@ def _profile(**advanced: Any) -> Profile:
     return Profile(
         schema_version=3,
         reading_level="A1",
-        density="dense",
         advanced=AdvancedSettings(enabled=True, **advanced),
     )
 
@@ -102,6 +101,55 @@ def test_contextual_result_reuses_validated_plan_and_cache() -> None:
     )
     assert second.requests == 0 and len(calls) == 1
     apply_plan(book, first.plan)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [{"density": "sparse"}, {"max_hints": 1}, {"density": "dense", "max_hints": 1}],
+)
+def test_only_validated_hints_use_reader_limits(limits: dict[str, Any]) -> None:
+    book = publication(
+        "<body><p>We were outmaneuvered.</p><p>They obfuscated the record "
+        "and the issue was ineluctable.</p></body>"
+    )
+    first_chapter = book.entries[book.chapters[0]]
+    book.entries["subsequent.xhtml"] = replace(
+        first_chapter,
+        data=first_chapter.data.replace(
+            b"<p>We were outmaneuvered.</p><p>They obfuscated the record "
+            b"and the issue was ineluctable.</p>",
+            b"<p>They were recalcitrant.</p>",
+        ),
+    )
+    book = replace(book, chapters=(*book.chapters, "subsequent.xhtml"))
+    profile = replace(_profile(), reading_level="B1", **limits)
+    plan = plan_book(book, profile)
+    assert [item.hint.word for item in plan.candidates] == [
+        "outmaneuvered",
+        "obfuscated",
+        "ineluctable",
+        "recalcitrant",
+    ]
+    attempts: list[str] = []
+
+    def dispatch(payload: dict[str, object]) -> str:
+        terms = payload["terms"]
+        assert isinstance(terms, list)
+        attempts.extend(term["phrase"] for term in terms)
+        if terms[0]["phrase"] == "outmaneuvered":
+            return json.dumps(
+                {"records": [{"id": terms[0]["id"], "gloss": None, "skip": True}]}
+            )
+        return _records(payload)
+
+    result = resolve_advanced(book, plan, dispatch=dispatch, model="test-model")
+
+    assert [item.hint.word for item in result.plan.candidates] == ["obfuscated"]
+    assert attempts == ["outmaneuvered", "obfuscated", "ineluctable"]
+    assert result.omission_reason_counts == {
+        "provider_skipped": 1,
+        "selection_limit": 2,
+    }
 
 
 def test_bad_response_omits_hints_and_never_changes_source() -> None:

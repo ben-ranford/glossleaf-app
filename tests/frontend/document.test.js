@@ -11,6 +11,7 @@ describe("shipped document", () => {
       "sample",
       "settings",
       "density",
+      "max-hints",
       "placement",
       "known-words",
       "comparison",

@@ -1,9 +1,9 @@
-export const DENSITIES = new Set(["sparse", "standard", "dense"]);
+export const DENSITIES = new Set(["unlimited", "sparse", "standard", "dense"]);
 export const PLACEMENTS = new Set(["above", "beside"]);
 export const READING_LEVELS = new Set(["A1", "A2", "B1", "B2", "C1", "C2"]);
 export const HINT_TYPES = new Set(["define", "translate"]);
 
-/** @typedef {{density: string, placement: string, known_words: string[], schema_version?: number, reading_level?: string, hint_type?: string, language?: string, advanced?: {enabled: boolean, provider: string, model?: string, colloquialisms: boolean}}} Settings */
+/** @typedef {{density: string, max_hints?: number, placement: string, known_words: string[], schema_version?: number, reading_level?: string, hint_type?: string, language?: string, advanced?: {enabled: boolean, provider: string, model?: string, colloquialisms: boolean}}} Settings */
 /** @typedef {{text: string, hint?: string}} PreviewPart */
 
 /**
@@ -11,7 +11,16 @@ export const HINT_TYPES = new Set(["define", "translate"]);
  * @returns {Settings}
  */
 export function settingsFrom(form) {
-  const density = form.get("density");
+  const density = form.get("density") ?? "unlimited";
+  const maximum = form.get("max-hints") ?? "";
+  if (
+    maximum !== "" &&
+    (typeof maximum !== "string" ||
+      !/^[1-9]\d*$/.test(maximum) ||
+      !Number.isSafeInteger(Number(maximum)))
+  ) {
+    throw new Error("Enter a positive whole number for maximum hints.");
+  }
   const placement = form.get("placement");
   const knownWords = form.get("known-words");
   const readingLevel = form.get("reading-level") ?? "";
@@ -37,6 +46,7 @@ export function settingsFrom(form) {
   }
   const settings = {
     density,
+    ...(maximum === "" ? {} : { max_hints: Number(maximum) }),
     placement,
     known_words: [
       ...new Set(

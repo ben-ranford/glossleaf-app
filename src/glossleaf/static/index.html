@@ -41,10 +41,22 @@
             <label class="popup-field"
               >Density
               <select id="density" name="density">
+                <option value="unlimited">Unlimited</option>
                 <option value="sparse">Sparse</option>
                 <option value="standard">Standard</option>
                 <option value="dense">Dense</option>
               </select>
+            </label>
+            <label class="popup-field"
+              >Maximum hints per book
+              <input
+                id="max-hints"
+                name="max-hints"
+                type="number"
+                min="1"
+                step="1"
+                placeholder="Unlimited"
+              />
             </label>
             <label class="popup-field"
               >Reading level

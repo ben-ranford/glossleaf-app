@@ -69,6 +69,26 @@ def test_no_hints_or_dry_run(
     assert not output.exists()
 
 
+def test_cli_overrides_saved_hint_limits(
+    source: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = tmp_path / "limited.toml"
+    profile.write_text('density = "sparse"\nmax_hints = 2\n')
+    args = command(
+        source, tmp_path / "out.epub", "--profile", str(profile), "--dry-run", "--json"
+    )
+    for options, expected in (
+        ([], (1, 2)),
+        (["--density", "unlimited"], (2, 2)),
+        (["--density", "unlimited", "--max-hints", "3"], (3, 3)),
+    ):
+        assert cli.main([*args, *options]) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert (report["hints"], report["max_hints"]) == expected
+    assert cli.main([*args, "--max-hints", "0"]) == 1
+    assert "positive integer" in capsys.readouterr().out
+
+
 def test_reports_levelled_profile_data_version(source: Path, tmp_path: Path) -> None:
     output = tmp_path / "levelled.epub"
     profile = tmp_path / "reader.toml"

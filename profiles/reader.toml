@@ -1,6 +1,5 @@
-# Schema version 1, with sparse English hints above the annotated word.
+# Schema version 1, with English hints above the annotated word.
 schema_version = 1
 language = "en"
 placement = "above"
-density = "sparse"
 known_words = []

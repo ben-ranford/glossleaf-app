@@ -123,6 +123,24 @@ describe("reader interface helpers", () => {
     ).toThrow();
   });
 
+  it("uses unlimited defaults and accepts a manual maximum", () => {
+    const fields = new Map([
+      ["placement", "above"],
+      ["known-words", ""],
+    ]);
+    expect(settingsFrom(fields)).toEqual({
+      density: "unlimited",
+      placement: "above",
+      known_words: [],
+    });
+    fields.set("max-hints", "2");
+    expect(settingsFrom(fields).max_hints).toBe(2);
+    for (const invalid of ["0", "-1", "1.5", "999999999999999999999"]) {
+      fields.set("max-hints", invalid);
+      expect(() => settingsFrom(fields)).toThrow("positive whole number");
+    }
+  });
+
   it("formats safe UI values", () => {
     expect(
       annotatedText([{ text: "A" }, { text: " swirl", hint: "round water motion" }]),
