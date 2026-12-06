@@ -76,7 +76,7 @@ class Book:
     package_path: str
 
     @classmethod
-    def read(cls, path: Path) -> Book:
+    def read(cls, path: Path, *, annotated: bool = False) -> Book:
         """Validate and load a reflowable EPUB without extracting it to disk."""
         source = Path(path)
         try:
@@ -91,7 +91,7 @@ class Book:
         _validate_mimetype(entries, infos)
         package_path = _find_package_path(entries)
         _validate_font_obfuscation(entries, package_path)
-        chapters = _find_spine_chapters(entries, package_path)
+        chapters = _find_spine_chapters(entries, package_path, annotated=annotated)
         return cls(source, entries, chapters, package_path)
 
 
@@ -375,7 +375,7 @@ def _find_package_path(entries: dict[str, ArchiveEntry]) -> str:
 
 
 def _find_spine_chapters(
-    entries: dict[str, ArchiveEntry], package_path: str
+    entries: dict[str, ArchiveEntry], package_path: str, *, annotated: bool = False
 ) -> tuple[str, ...]:
     package = parse_xml(entries[package_path].data, entry_name=package_path)
     package_name = etree.QName(package)
@@ -396,7 +396,12 @@ def _find_spine_chapters(
     if any(layout.strip().lower() in {"pre-paginated", "fixed"} for layout in layouts):
         raise EPUBError("EPUB fixed-layout publications are unsupported")
     contributors = package.xpath(".//dc:contributor/text()", namespaces={"dc": DC_NS})
-    if any(text.strip() == "Glossleaf annotation engine" for text in contributors):
+    markers = sum(
+        text.strip() == "Glossleaf annotation engine" for text in contributors
+    )
+    if annotated and (markers != 1 or package.get("version") != "3.0"):
+        raise EPUBError("The previous edition must be an EPUB 3 annotated by Glossleaf")
+    if not annotated and markers:
         raise EPUBError("EPUB was already annotated by Glossleaf")
 
     manifest = {

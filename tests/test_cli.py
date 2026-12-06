@@ -600,3 +600,136 @@ def test_local_provider_flag_opens_menu_without_an_advanced_flag(
     assert cli.main(command(source, output, "--advanced-provider", "lmstudio")) == 0
     streams = capsys.readouterr()
     assert seen == ["selected"] and "1. first" in streams.err and output.is_file()
+
+
+def test_reprocess_clears_old_hints_and_preserves_the_original(
+    source: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    original = source.read_bytes()
+    output = tmp_path / "reader.epub"
+    flags = command(source, output, "--reprocess", "--json")
+    assert cli.main(flags) == 0
+    assert not json.loads(capsys.readouterr().out)["reprocessed"]
+    known = tmp_path / "known.toml"
+    known.write_text('known_words = ["eddy", "silt", "slacken", "slackened"]')
+    assert cli.main([*flags, "--profile", str(known)]) == 0
+    cleared = json.loads(capsys.readouterr().out)
+    assert (cleared["hints"], cleared["validator"], cleared["reprocessed"]) == (
+        0,
+        "passed",
+        True,
+    )
+    with ZipFile(output) as archive:
+        assert b"<ruby>" not in archive.read("control.xhtml")
+    assert cli.main(flags) == 0
+    assert json.loads(capsys.readouterr().out)["hints"] == 3
+    assert source.read_bytes() == original
+
+
+def test_reprocess_keeps_concurrent_changes(
+    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "reader.epub"
+    output.write_bytes(b"previous")
+    initial = output.stat()
+    monkeypatch.setattr(
+        cli,
+        "_validate",
+        lambda _: output.write_bytes(b"newer EPUB from another writer"),
+    )
+    with pytest.raises(ValueError, match="changed during reprocessing"):
+        cli.publish(Book.read(source), output, True, expected_output=initial)
+    assert output.read_bytes() == b"newer EPUB from another writer"
+
+
+def test_reprocess_keeps_output_when_provider_cannot_review(
+    source: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output = tmp_path / "reader.epub"
+    base = command(source, output, "--json", "--reprocess")
+    assert cli.main(base) == 0
+    capsys.readouterr()
+    before = output.read_bytes()
+
+    def resolve(book: Book, plan: AnnotationPlan, **kwargs: object) -> AdvancedResult:
+        assert kwargs["previous"]
+        return AdvancedResult(
+            plan, 0, 1, 2, 0, 0, 0, 0, (("unavailable_or_invalid", 1),)
+        )
+
+    monkeypatch.setattr(cli, "_resolve_advanced", resolve)
+    assert (
+        cli.main(
+            [
+                *base,
+                "--level",
+                "A1",
+                "--advanced-provider",
+                "lmstudio",
+                "--model",
+                "fixture",
+                "--progress",
+            ]
+        )
+        == 1
+    )
+    assert "no usable decisions" in json.loads(capsys.readouterr().out)["error"]
+    assert output.read_bytes() == before
+    cli._report_progress(1, 3, 5)
+    assert json.loads(capsys.readouterr().err) == {
+        "completed": 1,
+        "total": 3,
+        "reused_hints": 5,
+    }
+
+
+def test_cli_reports_reuse_and_progress_for_a_model_assisted_amendment(
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    output = tmp_path / "reader.epub"
+    base = command(source, output, "--json", "--reprocess")
+    monkeypatch.setattr(cli, "_validate", lambda _: None)
+    assert cli.main(base) == 0
+    capsys.readouterr()
+
+    def dispatch(payload: dict[str, object]) -> str:
+        terms = payload["terms"]
+        assert isinstance(terms, list)
+        return json.dumps(
+            {
+                "records": [
+                    {"id": term["id"], "gloss": None, "skip": True} for term in terms
+                ]
+            }
+        )
+
+    monkeypatch.setattr(cli, "_advanced_dispatch", lambda _: (dispatch, "test-model"))
+    assert (
+        cli.main(
+            [
+                *base,
+                "--level",
+                "A1",
+                "--advanced-provider",
+                "lmstudio",
+                "--model",
+                "test-model",
+                "--progress",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report["reused_hints"] == 3
+    assert report["provider_requests"] > 0
+    assert report["omission_reasons"]["provider_skipped"] > 0
+    progress = [json.loads(line) for line in captured.err.splitlines()]
+    assert progress[-1]["completed"] == progress[-1]["total"]
+    assert progress[-1]["reused_hints"] == report["reused_hints"]

@@ -133,6 +133,25 @@ Use `--dry-run --json` to preview the batch without writing books. If a book
 fails, Glossleaf reports the filename, continues with the others, and exits
 with a nonzero status.
 
+To update existing editions, pass the original EPUB or source folder and its
+previous output to `--reprocess`. For example:
+
+```sh
+glossleaf annotate --folder "$HOME/Books" --output "$HOME/Books annotated" \
+  --reprocess --level B2 --hint-type translate --language zh-Hans \
+  --advanced-provider lmstudio --model MODEL_ID
+```
+
+In Advanced mode, Glossleaf reuses matching graded and dictionary hints in the
+requested language. It asks the model about newly eligible words, missing hints
+and previously hinted unlisted words. A model skip removes the old hint. A failed
+decision can use a valid previous gloss as a fallback. Offline mode builds the
+new selection locally. An existing output must be a Glossleaf edition of the same
+source. Missing outputs are created normally. EPUBCheck runs before replacement.
+Use `--overwrite` to rebuild all hints, for example when you want a new model to
+retranslate every word. Add `--progress` for passage counts on standard error.
+With `--json`, the final report on standard output includes `reused_hints`.
+
 Add `--advanced-provider lmstudio` to choose one model for the whole folder.
 Local models can process the whole book. To set your own per-book budget, use `request_limit` and `time_limit_seconds` in the profile’s `[advanced]` section. For an unattended run, pass a model ID
 from `glossleaf models` with `--model`.
