@@ -22,6 +22,7 @@ PARAGRAPHS = (
     "The meticulous work took a full day.",
     "We followed a circuitous route.",
     "His decision was irrevocable.",
+    "The timekeeper rang the bell. The clerk felt aggrieved by the decision.",
     "The company sold stocks as their value fell.",
     "The stock rose after a forlorn team outmaneuvered its rivals.",
 )
@@ -30,6 +31,7 @@ GLOSSES = {
     "meticulous": "一丝不苟的",
     "circuitous": "迂回的",
     "irrevocable": "不可撤销的",
+    "aggrieved": "愤愤不平的",
     "forlorn": "孤苦的",
     "outmaneuvered": "智胜",
 }
@@ -113,8 +115,9 @@ def test_annotates_difficult_words_throughout_the_book(
     assert status == 0
     assert report["validator"] == "passed"
     assert report["provider_requests"] > 3
-    assert "outmaneuvered" in requested_words
-    assert {"stock", "stocks"}.isdisjoint(requested_words)
+    assert {"aggrieved", "timekeeper", "outmaneuvered"} <= set(requested_words)
+    if level == "B2":
+        assert {"stock", "stocks"}.isdisjoint(requested_words)
 
     with ZipFile(output) as annotated:
         chapter = etree.fromstring(annotated.read("control.xhtml"))

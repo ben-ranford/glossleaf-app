@@ -382,7 +382,7 @@ def test_cli_discovers_idioms_without_local_candidates(
     known = tmp_path / "known.toml"
     known.write_text(
         'schema_version = 3\nreading_level = "C2"\n'
-        'known_words = ["eddy", "silt", "slackened", "slacken"]\n'
+        'known_words = ["mae", "buckle"]\n'
         "[advanced]\nenabled = true\ncolloquialisms = true\n"
     )
     assert (

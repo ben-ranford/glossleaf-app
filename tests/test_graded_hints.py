@@ -128,7 +128,7 @@ def test_ambiguous_wordnet_spellings_require_contextual_resolution(
 
 @pytest.mark.parametrize("word", ["stock", "stocks"])
 def test_common_graded_headwords_and_their_inflections_skip_hints(word: str) -> None:
-    profile = replace(translated(), advanced=AdvancedSettings(enabled=True))
+    profile = replace(translated("B2"), advanced=AdvancedSettings(enabled=True))
 
     hints = Selector(profile).choose(f"After we were outmaneuvered, the {word} fell.")
 
@@ -149,21 +149,48 @@ def test_advanced_considers_unlisted_attested_words_across_passages() -> None:
     assert selector.choose("We were again outmaneuvered.") == []
 
 
-def test_unlisted_candidates_skip_names_noise_and_known_words() -> None:
+def test_unlisted_candidates_skip_identifiers_and_known_words() -> None:
     profile = replace(
         translated(),
         known_words=frozenset({"outmaneuvered"}),
         advanced=AdvancedSettings(enabled=True),
     )
-    text = "Marcellus was outmaneuvered by the azqbir. We were outmanoeuvred."
+    text = (
+        "The manager met Marcellus at OpenDesk, with TEAM42 and svc_core. "
+        "We were outmaneuvered. They were outmanoeuvred."
+    )
 
     hints = Selector(profile).choose(text)
 
     assert [(hint.word, hint.text) for hint in hints] == [("outmanoeuvred", "")]
 
 
-def test_unlisted_inflected_verb_at_sentence_start() -> None:
+@pytest.mark.parametrize(
+    ("passage", "words"),
+    [
+        ("“Aggrieved, she called the timekeeper.”", ["Aggrieved", "timekeeper"]),
+        ("The bottleneck caused an outage.", ["bottleneck", "outage"]),
+        ("The elk ate an awn by the fen.", ["elk", "awn", "fen"]),
+    ],
+)
+def test_advanced_candidates_do_not_depend_on_frequency(
+    passage: str, words: list[str]
+) -> None:
     profile = replace(translated("B2"), advanced=AdvancedSettings(enabled=True))
-    assert [
-        hint.word for hint in Selector(profile).choose("Outmaneuvered by the team.")
-    ] == ["Outmaneuvered"]
+
+    def frequency(_: str) -> float:
+        pytest.fail("Advanced candidate selection queried word frequency")
+
+    hints = Selector(profile, frequency=frequency).choose(passage)
+    assert [(hint.word, hint.text) for hint in hints] == [(word, "") for word in words]
+
+
+def test_unlisted_candidate_respects_inline_boundaries_and_repeats() -> None:
+    profile = replace(translated("B2"), advanced=AdvancedSettings(enabled=True))
+    selector = Selector(profile)
+
+    assert selector.choose("The aggrieved clerk spoke.", inline_boundaries=[8]) == []
+    assert [hint.word for hint in selector.choose("The aggrieved clerk spoke.")] == [
+        "aggrieved"
+    ]
+    assert selector.choose("The aggrieved clerk spoke again.") == []
