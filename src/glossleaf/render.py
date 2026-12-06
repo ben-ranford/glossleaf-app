@@ -21,6 +21,7 @@ from glossleaf.selection import DATA_VERSION, Hint, Profile, Selector
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+SOURCE_LENGTH = "data-glossleaf-source-length"
 EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 OPF = "{http://www.idpf.org/2007/opf}"
 DC = "{http://purl.org/dc/elements/1.1/}"
@@ -90,7 +91,10 @@ def _apply(slot: TextSlot, hints: list[Hint], profile: Profile) -> list[etree._E
             gloss.text = hint.text
             prefix = text[:start]
         else:
-            node = gloss = etree.Element(XHTML + "span", {"class": "glossleaf-hint"})
+            node = gloss = etree.Element(
+                XHTML + "span",
+                {"class": "glossleaf-hint", SOURCE_LENGTH: str(end - start)},
+            )
             gloss.text = f" ({hint.text})"
             prefix = text[:end]
         generated.append(gloss)
@@ -330,10 +334,10 @@ def _css_declaration_replacer(
     return replace_declaration
 
 
-def apply_plan(book: Book, plan: AnnotationPlan) -> None:
+def apply_plan(book: Book, plan: AnnotationPlan, *, allow_empty: bool = False) -> None:
     """Apply selections from this revision, without running selection again."""
     validate_plan(book, plan)
-    if not plan.candidates:
+    if not plan.candidates and not allow_empty:
         return
     if any(not candidate.hint.text for candidate in plan.candidates):
         raise ValueError("Resolve advanced hints before rendering this plan.")

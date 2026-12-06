@@ -552,3 +552,202 @@ def test_messages_providers_require_operator_configuration(
     monkeypatch.setenv(model_var, "reader-model")
     _, label = build_provider_dispatch(plan)
     assert label == identity
+
+
+def test_reprocess_retains_valid_graded_hints_and_reevaluates_unlisted() -> None:
+    book = publication(
+        "<body><p>She would not relinquish her seat.</p>"
+        "<p>The timekeeper checked the clock. The aggrieved runner left.</p>"
+        "<p>Her notes were meticulous.</p></body>"
+    )
+    plan = plan_book(
+        book,
+        replace(
+            _profile(), reading_level="B2", hint_type="translate", language="zh-Hans"
+        ),
+    )
+    identifiers = {item.hint.word: item.id for item in plan.candidates}
+    prior = {
+        identifiers["relinquish"]: "放弃",
+        identifiers["timekeeper"]: "计时员",
+        identifiers["meticulous"]: "wrong script",
+    }
+    translated = {
+        "timekeeper": None,
+        "aggrieved": "受委屈的",
+        "meticulous": "一丝不苟的",
+    }
+    attempts: list[list[str]] = []
+    progress: list[tuple[int, int, int]] = []
+
+    def dispatch(payload: dict[str, object]) -> str:
+        terms = payload["terms"]
+        assert isinstance(terms, list)
+        attempts.append([term["phrase"] for term in terms])
+        return json.dumps(
+            {
+                "records": [
+                    {
+                        "id": term["id"],
+                        "gloss": translated[term["phrase"]],
+                        "skip": translated[term["phrase"]] is None,
+                    }
+                    for term in terms
+                ]
+            }
+        )
+
+    result = resolve_advanced(
+        book,
+        plan,
+        dispatch=dispatch,
+        model="test-model",
+        prior_hints=prior,
+        progress=lambda completed, total, retained: progress.append(
+            (completed, total, retained)
+        ),
+    )
+
+    assert attempts == [["timekeeper", "aggrieved"], ["meticulous"]]
+    assert {item.hint.word: item.hint.text for item in result.plan.candidates} == {
+        "relinquish": "放弃",
+        "aggrieved": "受委屈的",
+        "meticulous": "一丝不苟的",
+    }
+    assert result.retained == 1
+    assert result.fallbacks == 0
+    assert result.omission_reason_counts == {"provider_skipped": 1}
+    assert progress == [(1, 3, 1), (2, 3, 1), (3, 3, 1)]
+
+
+@pytest.mark.parametrize("transport_error", [False, True])
+def test_reprocess_falls_back_to_previous_gloss_only_when_provider_fails(
+    transport_error: bool,
+) -> None:
+    book = publication(
+        "<body><p>The timekeeper looked away.</p>"
+        "<p>The aggrieved runner left.</p></body>"
+    )
+    plan = plan_book(
+        book,
+        replace(
+            _profile(), reading_level="B2", hint_type="translate", language="zh-Hans"
+        ),
+    )
+    identifiers = {item.hint.word: item.id for item in plan.candidates}
+    attempts = 0
+
+    def dispatch(payload: dict[str, object]) -> str:
+        nonlocal attempts
+        attempts += 1
+        if transport_error:
+            raise OSError("model unavailable")
+        return '{"records": []}'
+
+    result = resolve_advanced(
+        book,
+        plan,
+        dispatch=dispatch,
+        model="test-model",
+        prior_hints={
+            identifiers["timekeeper"]: "计时员",
+            identifiers["aggrieved"]: "wrong script",
+        },
+    )
+
+    assert attempts == (2 if transport_error else 6)
+    assert {item.hint.word: item.hint.text for item in result.plan.candidates} == {
+        "timekeeper": "计时员",
+    }
+    assert result.retained == 0
+    assert result.fallbacks == 1
+    assert result.omission_reason_counts == {"unavailable_or_invalid": 1}
+
+
+@pytest.mark.parametrize(
+    "limits, expected, omitted",
+    [
+        ({"max_hints": 2}, ["relinquish", "aggrieved"], 1),
+        ({"density": "sparse"}, ["relinquish"], 2),
+    ],
+)
+def test_reprocess_manual_limits_apply_to_retained_hints_and_new_hints(
+    limits: dict[str, Any],
+    expected: list[str],
+    omitted: int,
+) -> None:
+    book = publication(
+        "<body><p>She would not relinquish her seat.</p>"
+        "<p>Water was cold.</p>"
+        "<p>The aggrieved runner left. Her answer sounded evasive.</p></body>"
+    )
+    plan = plan_book(book, replace(_profile(), reading_level="B2", **limits))
+    old = next(item for item in plan.candidates if item.hint.word == "relinquish")
+    progress: list[tuple[int, int, int]] = []
+    result = resolve_advanced(
+        book,
+        plan,
+        dispatch=_records,
+        model="test-model",
+        prior_hints={old.id: "give up"},
+        progress=lambda completed, total, retained: progress.append(
+            (completed, total, retained)
+        ),
+    )
+
+    assert [item.hint.word for item in result.plan.candidates] == expected
+    assert result.retained == 1
+    assert result.omission_reason_counts == {"selection_limit": omitted}
+    assert progress == [(1, 2, 1), (2, 2, 1)]
+
+
+def test_reprocess_reuses_only_the_prior_occurrence_of_a_repeated_word() -> None:
+    book = publication(
+        "<body><p>She would not relinquish her seat.</p><p>"
+        + "water " * 140
+        + "</p><p>She will relinquish the title next week.</p></body>"
+    )
+    plan = plan_book(book, replace(_profile(), reading_level="B2"))
+    first, second = [item for item in plan.candidates if item.hint.word == "relinquish"]
+    calls: list[dict[str, object]] = []
+
+    def dispatch(payload: dict[str, object]) -> str:
+        calls.append(payload)
+        return _records(payload)
+
+    result = resolve_advanced(
+        book,
+        plan,
+        dispatch=dispatch,
+        model="test-model",
+        prior_hints={first.id: "give up the seat"},
+    )
+
+    assert {item.id: item.hint.text for item in result.plan.candidates} == {
+        first.id: "give up the seat",
+        second.id: "context relinquish",
+    }
+    assert result.retained == 1
+    assert len(calls) == 1 and "title next week" in str(calls[0]["excerpt"])
+
+
+def test_reprocess_retains_a_trusted_hint_across_excerpt_boundaries() -> None:
+    book = publication("<body><p>She would not relinquish her seat.</p></body>")
+    profile = replace(_profile(source_token_limit=2), reading_level="B2")
+    plan = plan_book(book, profile)
+    (item,) = plan.candidates
+
+    def unexpected(_: dict[str, object]) -> str:
+        pytest.fail("A retained hint should not require a model call")
+
+    result = resolve_advanced(
+        book,
+        plan,
+        dispatch=unexpected,
+        model="test-model",
+        prior_hints={item.id: "give up"},
+    )
+
+    assert result.plan.candidates[0].hint.text == "give up"
+    assert result.retained == 1
+    assert not result.fallbacks and not result.omitted

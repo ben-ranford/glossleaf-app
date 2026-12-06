@@ -21,6 +21,7 @@ from glossleaf.advanced import AdvancedResult, build_provider_dispatch, resolve_
 from glossleaf.archive import Book
 from glossleaf.lmstudio import list_models
 from glossleaf.render import AnnotationPlan, apply_plan, plan_book
+from glossleaf.reprocess import prior_hints
 from glossleaf.runtime import validator_command
 from glossleaf.selection import PROVIDER_LABELS, AdvancedSettings, Profile, load_profile
 
@@ -82,6 +83,7 @@ def publish(
     overwrite: bool,
     *,
     validation_timeout: float | None = None,
+    expected_output: os.stat_result | None = None,
 ) -> bool:
     """Publish only a validated file. Return whether directory sync succeeded."""
     if validation_timeout is not None and (
@@ -112,6 +114,14 @@ def publish(
                     "timeout",
                 )
             _validate(staged, timeout=remaining)
+        if expected_output is not None:
+            current = output.lstat()
+            if (
+                not os.path.samestat(current, expected_output)
+                or current.st_mtime_ns != expected_output.st_mtime_ns
+                or current.st_size != expected_output.st_size
+            ):
+                raise ValueError("The annotated output changed during reprocessing.")
         if overwrite:
             os.replace(staged, output)
         else:
@@ -138,10 +148,31 @@ def _advanced_dispatch(
     return build_provider_dispatch(AnnotationPlan("", profile, ()))
 
 
-def _resolve_advanced(book: Book, plan: AnnotationPlan) -> AdvancedResult:
+def _report_progress(completed: int, total: int, retained: int) -> None:
+    print(
+        json.dumps({"completed": completed, "total": total, "reused_hints": retained}),
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def _resolve_advanced(
+    book: Book,
+    plan: AnnotationPlan,
+    *,
+    previous: dict[str, str] | None = None,
+    progress: bool = False,
+) -> AdvancedResult:
     """Resolve an eligible plan only after a caller selected Advanced mode."""
     dispatch, model = _advanced_dispatch(plan.profile)
-    return resolve_advanced(book, plan, dispatch=dispatch, model=model)
+    return resolve_advanced(
+        book,
+        plan,
+        dispatch=dispatch,
+        model=model,
+        prior_hints=previous,
+        progress=_report_progress if progress else None,
+    )
 
 
 def _choose_model(preferred: str | None, interactive: bool) -> str:
@@ -290,10 +321,18 @@ def _annotate(
         report["model"] = model
     try:
         if check_destination:
-            _destination(source, output, args.overwrite)
+            _destination(source, output, args.overwrite or args.reprocess)
         book = Book.read(source)
         plan = plan_book(book, profile)
         count = len(plan.candidates)
+        existing = output.lstat() if args.reprocess and output.exists() else None
+        previous = prior_hints(book, output, plan) if existing is not None else None
+        if args.reprocess:
+            report.update(
+                reprocessed=existing is not None,
+                matched_previous_hints=len(previous or {}),
+                reused_hints=0,
+            )
         report.update(
             source_revision=plan.revision,
             profile_version=profile.schema_version,
@@ -327,7 +366,31 @@ def _annotate(
                 and profile.advanced.enabled
                 and (count or profile.advanced.colloquialisms)
             ):
-                advanced_result = _resolve_advanced(book, plan)
+                if previous is not None or args.progress:
+                    advanced_result = _resolve_advanced(
+                        book, plan, previous=previous, progress=args.progress
+                    )
+                else:
+                    advanced_result = _resolve_advanced(book, plan)
+                if args.reprocess:
+                    report["reused_hints"] = advanced_result.retained
+                    if (
+                        existing is not None
+                        and not advanced_result.provider_accepted
+                        and not advanced_result.omission_reason_counts.get(
+                            "provider_skipped"
+                        )
+                        and (
+                            advanced_result.omission_reason_counts.get(
+                                "unavailable_or_invalid"
+                            )
+                            or advanced_result.fallbacks
+                        )
+                    ):
+                        raise ValueError(
+                            "The provider gave no usable decisions. "
+                            "The existing EPUB was kept."
+                        )
                 plan = advanced_result.plan
                 count = len(plan.candidates)
                 report.update(
@@ -340,9 +403,12 @@ def _annotate(
                     skipped=advanced_result.skipped_count,
                     omission_reasons=advanced_result.omission_reason_counts,
                 )
-            if count:
-                apply_plan(book, plan)
-                synced = publish(book, output, args.overwrite)
+            if count or existing is not None:
+                apply_plan(book, plan, allow_empty=existing is not None)
+                if existing is None:
+                    synced = publish(book, output, args.overwrite)
+                else:
+                    synced = publish(book, output, True, expected_output=existing)
                 report.update(
                     status="completed",
                     output=str(output),
@@ -453,7 +519,7 @@ def _annotate_folder(args: argparse.Namespace) -> tuple[dict[str, object], int]:
                     print(f"{source.name}: failed", file=sys.stderr)
                     print("Output path must be a regular file.", file=sys.stderr)
                 continue
-            if output_exists and not args.overwrite:
+            if output_exists and not (args.overwrite or args.reprocess):
                 reports.append(
                     {
                         "input": str(source),
@@ -562,7 +628,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     annotate.add_argument("--model", help="LM Studio model ID to use for this book.")
     annotate.add_argument("--dry-run", action="store_true")
-    annotate.add_argument("--overwrite", action="store_true")
+    writes = annotate.add_mutually_exclusive_group()
+    writes.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Rebuild an output from the original EPUB.",
+    )
+    writes.add_argument(
+        "--reprocess",
+        action="store_true",
+        help="Amend existing Glossleaf copies and create missing outputs.",
+    )
+    annotate.add_argument(
+        "--progress",
+        action="store_true",
+        help="Write Advanced-mode progress as JSON lines to standard error.",
+    )
     annotate.add_argument(
         "--json", action="store_true", help="Print a versioned JSON report."
     )
@@ -580,7 +661,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     assert args.input is not None
     report = _new_report()
     try:
-        _destination(args.input, args.output, args.overwrite)
+        _destination(args.input, args.output, args.overwrite or args.reprocess)
         profile, model = _select_local_model(_profile_from_args(args), args)
         report = _annotate(
             args.input, args.output, args, profile, model, check_destination=False

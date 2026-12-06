@@ -6,7 +6,7 @@ import os
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, MutableMapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -44,6 +44,7 @@ class AdvancedResult:
     cache_hits: int
     discoveries: int
     omission_reasons: tuple[tuple[str, int], ...] = ()
+    retained: int = 0
 
     @property
     def provider_requests(self) -> int:
@@ -160,6 +161,15 @@ def build_provider_dispatch(
     )
 
 
+def _source_groups(book: Book) -> Iterator[tuple[str, int, list[TextSlot]]]:
+    for chapter in dict.fromkeys(book.chapters):
+        root = parse_xhtml(book.entries[chapter].data, entry_name=chapter)
+        offset = 0
+        for group in _groups(root):
+            yield chapter, offset, group
+            offset += len(group)
+
+
 def resolve_advanced(
     book: Book,
     plan: AnnotationPlan,
@@ -168,12 +178,16 @@ def resolve_advanced(
     valid_script: Callable[[str], bool] | None = None,
     model: str,
     cache: MutableMapping[str, str] | None = None,
+    prior_hints: Mapping[str, str] | None = None,
+    progress: Callable[[int, int, int], None] | None = None,
 ) -> AdvancedResult:
     """Return a plan with only validated contextual text.
 
     ``plan_book`` stays local. Calling this function is the explicit Advanced
     boundary. It holds chapter paths and candidate identifiers locally because
     ``resolve_passage`` gives the provider short request-local aliases instead.
+    Prior hints must refer to exact spans in this source and the active target
+    language. Report completed eligible groups and retained hints after each group.
     """
     advanced = plan.profile.advanced
     if advanced is None or not advanced.enabled:
@@ -188,6 +202,30 @@ def resolve_advanced(
     by_slot: dict[tuple[str, int], list[Candidate]] = defaultdict(list)
     for candidate in plan.candidates:
         by_slot[candidate.chapter, candidate.slot_index].append(candidate)
+    prior_hints = prior_hints or {}
+    valid_prior = {
+        item.id: gloss
+        for item in plan.candidates
+        if (gloss := prior_hints.get(item.id)) is not None
+        and valid_gloss(gloss, script_check)
+    }
+    reusable = {
+        item.id: valid_prior[item.id]
+        for item in plan.candidates
+        if item.id in valid_prior
+        and item.hint.sense is not None
+        and not item.hint.sense.startswith(("unlisted:", "colloquial:"))
+    }
+    total_groups = completed_groups = retained = 0
+    if progress is not None:
+        total_groups = sum(
+            advanced.colloquialisms
+            or any(
+                (chapter, index) in by_slot
+                for index in range(offset, offset + len(group))
+            )
+            for chapter, offset, group in _source_groups(book)
+        )
     candidates: list[Candidate] = []
     requests = 0
     provider_accepted = 0
@@ -200,92 +238,98 @@ def resolve_advanced(
     words_seen = 0
     seen_phrases: set[str] = set()
 
-    for chapter in dict.fromkeys(book.chapters):
-        root = parse_xhtml(book.entries[chapter].data, entry_name=chapter)
-        slot_offset = 0
-        for group in _groups(root):
-            text = "".join(slot.value for slot in group)
-            words_seen += len(_WORD.findall(text))
-            capacity = hint_capacity(plan.profile, words_seen)
-            remaining = None if capacity is None else max(0, capacity - len(candidates))
-            group_end = slot_offset + len(group)
-            group_candidates = [
-                candidate
-                for slot_index in range(slot_offset, group_end)
-                for candidate in by_slot.get((chapter, slot_index), ())
-            ]
-            if remaining == 0:
-                selection_limited += len(group_candidates)
-                slot_offset = group_end
-                continue
-            candidate_span = partial(
-                _absolute_span, slots=group, slot_offset=slot_offset
+    for chapter, slot_offset, group in _source_groups(book):
+        text = "".join(slot.value for slot in group)
+        words_seen += len(_WORD.findall(text))
+        capacity = hint_capacity(plan.profile, words_seen)
+        remaining = None if capacity is None else max(0, capacity - len(candidates))
+        group_end = slot_offset + len(group)
+        group_candidates = [
+            candidate
+            for slot_index in range(slot_offset, group_end)
+            for candidate in by_slot.get((chapter, slot_index), ())
+        ]
+        eligible_group = bool(group_candidates) or advanced.colloquialisms
+        if remaining == 0:
+            selection_limited += len(group_candidates)
+            if progress is not None and eligible_group:
+                completed_groups += 1
+                progress(completed_groups, total_groups, retained)
+            continue
+        candidate_span = partial(_absolute_span, slots=group, slot_offset=slot_offset)
+        resolved = []
+        clipped = []
+        spans = [(candidate_span(item), item) for item in group_candidates]
+        for passage in _passages(text, advanced.source_token_limit):
+            window_candidates = []
+            for (start, end), item in spans:
+                if not passage.start <= start < passage.end:
+                    continue
+                if end <= passage.end:
+                    window_candidates.append(item)
+                elif item.id in reusable:
+                    clipped.append(
+                        replace(item, hint=replace(item.hint, text=reusable[item.id]))
+                    )
+                elif (
+                    item.hint.language == plan.profile.effective_language
+                    and valid_gloss(item.hint.text, script_check)
+                ):
+                    # The provider cannot resolve a partial phrase.
+                    clipped.append(item)
+                    fallbacks += 1
+            additions, discovery_requests = _expression_candidates(
+                passage,
+                chapter,
+                slot_offset,
+                group,
+                plan,
+                dispatch,
+                tuple(
+                    boundary - passage.start
+                    for boundary in _boundaries(group)
+                    if passage.start < boundary < passage.end
+                ),
+                seen_phrases,
             )
-            resolved = []
-            clipped = []
-            spans = [(candidate_span(item), item) for item in group_candidates]
-            for passage in _passages(text, advanced.source_token_limit):
-                window_candidates = []
-                for (start, end), item in spans:
-                    if not passage.start <= start < passage.end:
-                        continue
-                    if end <= passage.end:
-                        window_candidates.append(item)
-                    elif (
-                        item.hint.language == plan.profile.effective_language
-                        and valid_gloss(item.hint.text, script_check)
-                    ):
-                        # The provider cannot resolve a partial phrase.
-                        clipped.append(item)
-                        fallbacks += 1
-                additions, discovery_requests = _expression_candidates(
-                    passage,
-                    chapter,
-                    slot_offset,
-                    group,
-                    plan,
-                    dispatch,
-                    tuple(
-                        boundary - passage.start
-                        for boundary in _boundaries(group)
-                        if passage.start < boundary < passage.end
-                    ),
-                    seen_phrases,
-                )
-                discoveries += len(additions)
-                requests += discovery_requests
+            discoveries += len(additions)
+            requests += discovery_requests
 
-                merged = prefer_phrases(
-                    [*window_candidates, *additions], candidate_span
-                )
-                group_result, accepted = _resolve_group(
-                    passage.text,
-                    merged,
-                    group,
-                    slot_offset,
-                    plan,
-                    dispatch,
-                    script_check,
-                    stored,
-                    model,
-                )
-                resolved.extend(accepted)
-                requests += group_result.requests
-                provider_accepted += group_result.provider_accepted
-                fallbacks += group_result.fallbacks
-                cache_hits += group_result.cache_hits
-                for reason in group_result.skipped.values():
-                    if reason == "provider skipped":
-                        provider_skipped += 1
-                    else:
-                        unavailable_or_invalid += 1
-            if clipped:
-                resolved = prefer_phrases([*clipped, *resolved], candidate_span)
-            resolved.sort(key=lambda item: (item.slot_index, item.hint.start))
-            if remaining is not None:
-                selection_limited += max(0, len(resolved) - remaining)
-            candidates.extend(resolved[:remaining])
-            slot_offset = group_end
+            merged = prefer_phrases([*window_candidates, *additions], candidate_span)
+            group_result, accepted = _resolve_group(
+                passage.text,
+                merged,
+                group,
+                slot_offset,
+                plan,
+                dispatch,
+                script_check,
+                stored,
+                model,
+                valid_prior,
+                reusable,
+            )
+            resolved.extend(accepted)
+            requests += group_result.requests
+            provider_accepted += group_result.provider_accepted
+            fallbacks += group_result.fallbacks
+            cache_hits += group_result.cache_hits
+            for reason in group_result.skipped.values():
+                if reason == "provider skipped":
+                    provider_skipped += 1
+                else:
+                    unavailable_or_invalid += 1
+        if clipped:
+            resolved = prefer_phrases([*clipped, *resolved], candidate_span)
+        resolved.sort(key=lambda item: (item.slot_index, item.hint.start))
+        if remaining is not None:
+            selection_limited += max(0, len(resolved) - remaining)
+        selected = resolved[:remaining]
+        candidates.extend(selected)
+        retained += sum(item.id in reusable for item in selected)
+        if progress is not None and eligible_group:
+            completed_groups += 1
+            progress(completed_groups, total_groups, retained)
     result = replace(plan, candidates=tuple(candidates))
     omitted = max(0, len(plan.candidates) + discoveries - len(candidates))
     overlapping_or_clipped = max(
@@ -313,6 +357,7 @@ def resolve_advanced(
         cache_hits,
         discoveries,
         reasons,
+        retained,
     )
 
 
@@ -378,6 +423,8 @@ def _resolve_group(
     valid_script: Callable[[str], bool],
     cache: MutableMapping[str, str],
     model: str,
+    valid_prior: Mapping[str, str],
+    reusable: Mapping[str, str],
 ) -> tuple[GlossResult, list[Candidate]]:
     if not candidates:
         return GlossResult({}, {}, 0, 0, 0, 0), []
@@ -386,10 +433,11 @@ def _resolve_group(
             item.id,
             _source_text(item, slots, slot_offset),
             item.hint.sense or item.hint.lemma,
-            item.hint.text or None,
-            item.hint.language if item.hint.text else None,
+            valid_prior.get(item.id, item.hint.text) or None,
+            item.hint.language,
         )
         for item in candidates
+        if item.id not in reusable
     ]
     settings = GlossRequest(
         plan.profile.hint_type,
@@ -411,9 +459,9 @@ def _resolve_group(
         ),
     )
     resolved = [
-        replace(item, hint=replace(item.hint, text=outcome.glosses[item.id]))
+        replace(item, hint=replace(item.hint, text=gloss))
         for item in candidates
-        if item.id in outcome.glosses
+        if (gloss := outcome.glosses.get(item.id, reusable.get(item.id))) is not None
     ]
     return outcome, resolved
 

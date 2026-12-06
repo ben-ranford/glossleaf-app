@@ -594,3 +594,30 @@ def test_folder_never_uses_unsafe_output_entries(
         assert protected.read_bytes() == b"protected"
     else:
         assert stat.S_ISFIFO(collision.stat().st_mode)
+
+
+def test_folder_reprocesses_existing_books_and_adds_missing_books(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    _source(source, "first.epub")
+    output = tmp_path / "annotated"
+    monkeypatch.setattr(cli, "_validate", lambda _: None)
+    flags = _folder_command(source, output, "--json", "--reprocess")
+    assert cli.main(flags) == 0
+    capsys.readouterr()
+    first = (output / "first.epub").read_bytes()
+    _source(source, "second.epub")
+    assert cli.main([*flags, "--dry-run"]) == 0
+    dry = _books(_report(capsys))
+    assert [(book["reprocessed"], book["matched_previous_hints"]) for book in dry] == [
+        (True, 3),
+        (False, 0),
+    ]
+    assert (output / "first.epub").read_bytes() == first
+    assert not (output / "second.epub").exists()
+    assert cli.main(flags) == 0
+    summary = _report(capsys)
+    assert (summary["completed"], summary["skipped"], summary["failed"]) == (2, 0, 0)
+    assert (output / "second.epub").is_file()
