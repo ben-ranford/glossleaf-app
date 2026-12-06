@@ -45,7 +45,7 @@ and use the estimates in `difficulty-v1.json`.
 
 A B1 reader receives B2, C1 and C2 candidates. At C2 there is no higher band
 in these lists. By default, Glossleaf sets no hint count or density limit. Set `density` to `sparse`, `standard` or `dense` to allow roughly one hint per 150, 80 or 35 words read, respectively. Set `max_hints` to a positive integer for a book-wide maximum. Both settings apply together when supplied. Known words and repeated
-lemmas suppress candidates. With a contextual provider, Glossleaf also considers uncommon words outside the lists, including inflected verbs at the start of a sentence. It uses their frequency in English and the reader’s level to select candidates. The provider can supply a hint for the meaning in the passage or skip the word.
+lemmas suppress candidates. With a contextual provider, Glossleaf also proposes words outside the lists. The provider sees the reader’s level and the passage and decides whether the meaning needs a hint. For example, an everyday compound can be clear from its parts, while a familiar-looking term can have a specialized meaning. The provider can skip a candidate. Word frequency is used only in offline selection.
 
 English definitions and Simplified Chinese equivalents use local glosses when
 available. A general dictionary gloss is withheld whenever WordNet records more

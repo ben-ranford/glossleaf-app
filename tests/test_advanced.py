@@ -211,8 +211,8 @@ def test_colloquial_quote_and_nonoverlapping_word_both_get_hints() -> None:
     ]
     assert result.plan.candidates[0].hint.text == "context spat the dummy"
     assert [item.get("task") for item in calls] == ["discover", None]
-    assert (result.requests, result.discoveries, result.skipped_count) == (2, 1, 0)
-    assert result.omission_reason_counts == {}
+    assert (result.requests, result.discoveries, result.skipped_count) == (2, 1, 2)
+    assert result.omission_reason_counts == {"overlapping_or_clipped": 2}
 
 
 def test_budget_rejection_does_not_count_a_provider_request() -> None:
@@ -390,10 +390,10 @@ def test_lmstudio_resolves_entire_book_by_default_and_honors_explicit_limits(
     monkeypatch.delenv("GLOSSLEAF_LMSTUDIO_BASE_URL", raising=False)
     monkeypatch.delenv("GLOSSLEAF_LMSTUDIO_OUTPUT_TOKENS", raising=False)
     passages = (
-        ("An eddy in water.", "eddy"),
-        ("Silt in the river.", "Silt"),
-        ("A lantern lit the tent.", "tent"),
-        ("It was narrow.", "narrow"),
+        ("An eddy in water.", ("eddy",)),
+        ("Silt in the river.", ("Silt",)),
+        ("A lantern lit the tent.", ("lantern", "lit", "tent")),
+        ("It was narrow.", ("narrow",)),
     )
     book = publication(
         "<body>" + "".join(f"<p>{text}</p>" for text, _ in passages) + "</body>"
@@ -423,7 +423,7 @@ def test_lmstudio_resolves_entire_book_by_default_and_honors_explicit_limits(
 
     expected = passages[:request_limit]
     assert [candidate.hint.word for candidate in result.plan.candidates] == [
-        word for _, word in expected
+        word for _, words in expected for word in words
     ]
     assert result.provider_requests == len(expected)
     assert excerpts == [text for text, _ in expected]

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 HintType = Literal["define", "translate"]
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 SCHEMA_VERSION = 1
 MAX_HINT_LENGTH = 48
 

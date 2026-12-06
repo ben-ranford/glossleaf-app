@@ -159,11 +159,6 @@ def request_body(
             f"{MAX_HINT_LENGTH} characters. The language field selects "
             f"{language.autonym} ({language.tag}); write the gloss in that language "
             "and script, not the excerpt language. Do not repeat the source headword. "
-            "Set skip false only when gloss has a value; otherwise set skip true and "
-            "gloss null. Examples: "
-            '{"id":"sample-a","gloss":"portable light","skip":false}; '
-            '{"id":"sample-c","gloss":"便携灯","skip":false}; '
-            '{"id":"sample-b","gloss":null,"skip":true}. '
         )
         properties = cast(dict[str, object], schema["properties"])
         records = cast(dict[str, object], properties["records"])
@@ -174,24 +169,24 @@ def request_body(
                     "additionalProperties": False,
                     "properties": {
                         "id": {"type": "string"},
-                        "gloss": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": MAX_HINT_LENGTH,
-                        },
-                        "skip": {"const": False},
+                        "skip": {"const": True},
+                        "gloss": {"type": "null"},
                     },
-                    "required": ["id", "gloss", "skip"],
+                    "required": ["id", "skip", "gloss"],
                 },
                 {
                     "type": "object",
                     "additionalProperties": False,
                     "properties": {
                         "id": {"type": "string"},
-                        "gloss": {"type": "null"},
-                        "skip": {"const": True},
+                        "skip": {"const": False},
+                        "gloss": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": MAX_HINT_LENGTH,
+                        },
                     },
-                    "required": ["id", "gloss", "skip"],
+                    "required": ["id", "skip", "gloss"],
                 },
             ]
         }

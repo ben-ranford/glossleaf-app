@@ -1,7 +1,7 @@
 """Deterministic, offline vocabulary hint selection.
 
-Local hints require a published gloss. With Advanced mode enabled, uncommon
-words outside the graded list can also be sent for contextual resolution.
+Local hints require a published gloss. With Advanced mode enabled, words outside
+the graded list can also be sent for contextual resolution.
 """
 
 from __future__ import annotations
@@ -35,7 +35,9 @@ Placement = Literal["above", "beside"]
 Density = Literal["unlimited", "sparse", "standard", "dense"]
 ReadingLevel = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
 _WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
-_UNLISTED_WORD = re.compile(r"(?<![\w'’-])[A-Za-z]{5,}(?![\w'’-])")
+_UNLISTED_WORD = re.compile(
+    r"(?<![\w-])(?<![A-Za-z]['’])[A-Za-z]+(?:['’][A-Za-z]+)*(?![\w-]|['’][A-Za-z])"
+)
 _ALLOWED_PROFILE_KEYS: Final = {
     "schema_version",
     "language",
@@ -53,10 +55,6 @@ DATA_VERSION: Final = 3
 _READING_LEVELS: Final = LEVELS
 _DENSITY_WORDS_PER_HINT: Final = {"sparse": 150, "standard": 80, "dense": 35}
 _COMMON_WORD_FREQUENCY: Final = 4.8
-# Zipf bounds for proposing unlisted forms to the provider. Require evidence the
-# form occurs in English, and narrow eligibility as the reader level rises.
-_UNLISTED_MIN_FREQUENCY: Final = 1.5
-_UNLISTED_MAX_FREQUENCY: Final = (3.0, 2.9, 2.8, 2.6, 2.4, 2.2)
 _REPEAT_DISTANCE_WORDS: Final = 120
 _MAX_HINT_LENGTH: Final = 32
 
@@ -334,6 +332,7 @@ class Selector:
     ) -> None:
         self.profile = profile
         self._frequency = frequency
+        self._advanced = profile.advanced is not None and profile.advanced.enabled
         self._lexicon = lexicon if lexicon is not None else _load_lexicon()
         self._graded = (
             vocabulary() if lexicon is None and profile.reading_level else None
@@ -352,13 +351,8 @@ class Selector:
 
         matches = list(_WORD.finditer(text))
         words_seen = self._words_seen + len(matches)
-        advanced = self.profile.advanced
         # Provider candidates are provisional. Apply reader limits after resolution.
-        capacity = (
-            None
-            if advanced and advanced.enabled
-            else hint_capacity(self.profile, words_seen)
-        )
+        capacity = None if self._advanced else hint_capacity(self.profile, words_seen)
         remaining = None if capacity is None else max(0, capacity - self._hints_emitted)
         if remaining == 0:
             self._words_seen = words_seen
@@ -455,26 +449,16 @@ class Selector:
                             ),
                         )
                     )
-            if self.profile.advanced and self.profile.advanced.enabled:
+            if self._advanced:
                 for match in _UNLISTED_WORD.finditer(text):
                     word = match.group()
-                    form = word.lower()
-                    # Inflected verbs can start a sentence with a capital. Other
-                    # capitalized unlisted tokens are often people or places.
-                    initial_verb = (
-                        word.istitle()
-                        and _is_sentence_initial(match, text)
-                        and form.endswith(("ed", "ing"))
-                    )
-                    if not word.islower() and not initial_verb:
+                    form = word.lower().replace("’", "'")
+                    # The model can resolve title case at the start of a sentence.
+                    # Inside a sentence it usually denotes a name or product.
+                    initial_title = word.istitle() and _is_sentence_initial(match, text)
+                    if not word.islower() and not initial_title:
                         continue
                     if form in self._graded.words or form in self._curated:
-                        continue
-                    if not (
-                        _UNLISTED_MIN_FREQUENCY
-                        <= self._frequency(form)
-                        <= _UNLISTED_MAX_FREQUENCY[reader_level]
-                    ):
                         continue
                     candidates.append(
                         (
@@ -485,7 +469,7 @@ class Selector:
                                 context_any=frozenset(),
                                 english_hint="",
                                 status="published",
-                                sentence_initial_safe=initial_verb,
+                                sentence_initial_safe=initial_title,
                                 sense=f"unlisted:{form}",
                                 catalogue=True,
                             ),
@@ -522,6 +506,11 @@ class Selector:
         normalized = word.lower()
         if normalized in self.profile.known_words:
             return None
+        if self._advanced:
+            before = text[max(0, match.start() - 1) : match.start()]
+            after = text[match.end() : match.end() + 1]
+            if any(char.isalnum() or char == "_" for char in before + after):
+                return None
         if entry is None:
             entry = next(
                 (
@@ -545,12 +534,16 @@ class Selector:
             and word_position - last_position < _REPEAT_DISTANCE_WORDS
         ):
             return None
-        if " " not in normalized and (
-            self._frequency(normalized) > _COMMON_WORD_FREQUENCY
-            or (
-                entry.catalogue
-                and entry.lemma != normalized
-                and self._frequency(entry.lemma) > _COMMON_WORD_FREQUENCY
+        if (
+            not self._advanced
+            and " " not in normalized
+            and (
+                self._frequency(normalized) > _COMMON_WORD_FREQUENCY
+                or (
+                    entry.catalogue
+                    and entry.lemma != normalized
+                    and self._frequency(entry.lemma) > _COMMON_WORD_FREQUENCY
+                )
             )
         ):
             return None
@@ -569,9 +562,7 @@ class Selector:
                     return None
         if len(hint_text) > _MAX_HINT_LENGTH:
             return None
-        if not hint_text and not (
-            self.profile.advanced and self.profile.advanced.enabled
-        ):
+        if not hint_text and not self._advanced:
             return None
         return Hint(
             start=match.start(),
@@ -622,5 +613,6 @@ class Selector:
 def _is_sentence_initial(match: re.Match[str], text: str) -> bool:
     """Return whether *match* starts text or follows terminal punctuation."""
 
-    preceding = text[: match.start()].rstrip()
+    preceding = text[: match.start()].rstrip().rstrip("\"'‘“([")
+    preceding = preceding.rstrip()
     return not preceding or preceding[-1] in ".!?"

@@ -141,15 +141,17 @@ def test_request_body_uses_the_shared_strict_contract() -> None:
     assert data["messages"][0]["role"] == "system"
     assert "An eddy spun" in data["messages"][1]["content"]
     assert "one to four words" in data["messages"][0]["content"]
-    assert "portable light" in data["messages"][0]["content"]
+    assert "only when needed" in data["messages"][0]["content"]
     assert "Español (es)" in data["messages"][0]["content"]
     choices = data["response_format"]["json_schema"]["schema"]["properties"]["records"][
         "items"
     ]["anyOf"]
-    assert choices[0]["properties"]["gloss"]["maxLength"] == 48
-    assert choices[0]["properties"]["skip"] == {"const": False}
-    assert choices[1]["properties"]["gloss"] == {"type": "null"}
-    assert choices[1]["properties"]["skip"] == {"const": True}
+    assert list(choices[0]["properties"]) == ["id", "skip", "gloss"]
+    assert choices[0]["properties"]["skip"] == {"const": True}
+    assert choices[0]["properties"]["gloss"] == {"type": "null"}
+    assert list(choices[1]["properties"]) == ["id", "skip", "gloss"]
+    assert choices[1]["properties"]["skip"] == {"const": False}
+    assert choices[1]["properties"]["gloss"]["maxLength"] == 48
     discovered = json.loads(
         request_body(
             CONFIG, 80, {"task": "discover", "excerpt": "An eddy spun.", "level": "A1"}
