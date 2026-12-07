@@ -243,7 +243,8 @@ small {
 
 .popup-button[hidden],
 .popup-field[hidden],
-.reader-comparison[hidden] {
+.reader-comparison[hidden],
+.reader-advanced[hidden] {
   display: none;
 }
 

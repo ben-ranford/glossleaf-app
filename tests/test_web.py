@@ -8,6 +8,7 @@ import webbrowser
 from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import contextmanager
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -16,7 +17,7 @@ import pytest
 
 from glossleaf import web
 from glossleaf.advanced import AdvancedResult
-from glossleaf.archive import Book
+from glossleaf.archive import Book, parse_xhtml
 from glossleaf.cli import ValidationError
 from glossleaf.jobs import JobStore
 from glossleaf.preview import sample_bytes
@@ -428,6 +429,128 @@ def test_schema_two_translation_matches_the_cli(
     assert copy.read_bytes() == cli.read_bytes()
 
 
+def upload_pronunciation_sample(
+    server: web.ReaderServer,
+    *,
+    body: str,
+    chapter_language: str,
+    languages: tuple[str, ...],
+) -> str:
+    tags = "</dc:language><dc:language>".join(languages)
+    buffer = BytesIO()
+    with ZipFile(BytesIO(sample_bytes())) as sample, ZipFile(buffer, "w") as source:
+        for entry in sample.infolist():
+            content = sample.read(entry)
+            if entry.filename == "book.opf":
+                content = content.replace(
+                    b">en</dc:language>", f">{tags}</dc:language>".encode()
+                )
+            if entry.filename == "chapter.xhtml":
+                content = content.replace(
+                    b'lang="en"', f'lang="{chapter_language}"'.encode()
+                )
+                content = (
+                    content.split(b"<p>", 1)[0]
+                    + f"<p>{body}</p></body></html>".encode()
+                )
+            source.writestr(entry, content)
+    status, data = request(
+        server,
+        "POST",
+        "/api/books",
+        buffer.getvalue(),
+        {"Content-Type": "application/epub+zip"},
+    )
+    assert status == 201
+    return "/api/books/" + str(json.loads(data)["id"])
+
+
+@pytest.mark.parametrize(
+    ("placement", "tag", "body", "language", "readings"),
+    [
+        ("above", "zh-Hans", "我在重庆银行。", "zh-Latn-pinyin", ["chóng", "qìng"]),
+        ("beside", "ko", "서울, 한국.", "ko-Latn", ["seoul", "hanguk"]),
+    ],
+)
+def test_pronunciation_preview_and_export(
+    server: web.ReaderServer,
+    placement: str,
+    tag: str,
+    body: str,
+    language: str,
+    readings: list[str],
+) -> None:
+    url = upload_pronunciation_sample(
+        server, body=body, chapter_language=tag, languages=(tag,)
+    )
+    settings = {
+        "schema_version": 2,
+        "hint_type": "pronunciation",
+        "placement": placement,
+    }
+    status, data = post(server, url + "/preview", settings)
+    preview = json.loads(data)
+
+    assert status == 200, preview
+    assert preview["source_language"] == tag.split("-")[0]
+    assert preview["language"] == language
+    assert preview["before"] == body
+    assert "".join(item["text"] for item in preview["after"]) == body
+    previewed = [item["hint"] for item in preview["after"] if "hint" in item]
+    assert all(reading in " ".join(previewed).split() for reading in readings)
+    assert post(server, url + "/advanced", {"revision": preview["revision"]})[0] == 422
+
+    status, exported = post(server, url + "/export", {"revision": preview["revision"]})
+    assert status == 200, exported
+    with ZipFile(BytesIO(exported)) as result:
+        root = parse_xhtml(result.read("chapter.xhtml"), entry_name="chapter.xhtml")
+    element = "rt" if placement == "above" else "span"
+    visible_readings = [
+        node.text
+        for node in root.findall(f".//{{http://www.w3.org/1999/xhtml}}{element}")
+        if node.get("lang") == language
+    ]
+    assert visible_readings == (
+        previewed
+        if placement == "above"
+        else [f" ({reading})" for reading in previewed]
+    )
+
+    known_words = [item["text"] for item in preview["after"] if "hint" in item]
+    status, data = post(
+        server, url + "/preview", {**settings, "known_words": known_words}
+    )
+    empty = json.loads(data)
+    assert status == 200 and empty["count"] == 0
+    assert "Check the book language" in empty["message"]
+    assert post(server, url + "/export", {"revision": preview["revision"]})[0] == 409
+
+
+@pytest.mark.parametrize("languages", [("en",), ("zh-Hans", "ko")])
+def test_pronunciation_can_recover_from_an_incorrect_book_language(
+    server: web.ReaderServer, languages: tuple[str, ...]
+) -> None:
+    url = upload_pronunciation_sample(
+        server, body="서울.", chapter_language="en", languages=languages
+    )
+    settings = {"schema_version": 2, "hint_type": "pronunciation"}
+
+    status, data = post(server, url + "/preview", {})
+    if languages == ("en",):
+        assert status == 200 and json.loads(data)["count"] == 0
+    else:
+        assert status == 422 and "English" in json.loads(data)["error"]
+    status, data = post(server, url + "/preview", settings)
+    assert status == 422
+    assert "Select a pronunciation source language" in json.loads(data)["error"]
+
+    status, data = post(server, url + "/preview", {**settings, "source_language": "ko"})
+    preview = json.loads(data)
+    assert status == 200
+    assert preview["before"] == "서울."
+    assert preview["after"] == [{"text": "서울", "hint": "seoul"}, {"text": "."}]
+
+
 def test_revision_and_zero_hints(server: web.ReaderServer) -> None:
     url = sample_url(server)
     _, first = post(server, url + "/preview", {})
@@ -501,7 +624,9 @@ def test_container_allows_only_loopback_remapped_ports(tmp_path: Path) -> None:
 def test_serves_the_shared_locale_catalogue(server: web.ReaderServer) -> None:
     status, body = request(server, "GET", "/api/locales")
     assert status == 200
-    catalogue = json.loads(body)["locales"]
+    listing = json.loads(body)
+    catalogue = listing["locales"]
+    assert {item["tag"] for item in listing["pronunciation_languages"]} == {"zh", "ko"}
     assert len(catalogue) == 31
     assert catalogue[0] == {
         "tag": "en",

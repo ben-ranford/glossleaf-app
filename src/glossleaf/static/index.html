@@ -15,7 +15,7 @@
       </header>
       <main class="reader">
         <section class="popup-intro">
-          <h2>Add vocabulary hints</h2>
+          <h2>Add vocabulary or pronunciation hints</h2>
           <p>
             Books are processed on the computer running Glossleaf. Choose a DRM-free
             EPUB, set your hints, then download a new copy.
@@ -58,7 +58,7 @@
                 placeholder="Unlimited"
               />
             </label>
-            <label class="popup-field"
+            <label id="reading-level-field" class="popup-field"
               >Reading level
               <select id="reading-level" name="reading-level">
                 <option value="">Default</option>
@@ -75,14 +75,21 @@
               <select id="hint-type" name="hint-type">
                 <option value="define">Define in English</option>
                 <option value="translate">Translate</option>
+                <option value="pronunciation">Pronunciation</option>
               </select>
             </label>
-            <label class="popup-field"
+            <label id="language-field" class="popup-field"
               >Target language
               <select id="language" name="language" aria-describedby="language-help">
                 <option value="en">English</option>
               </select>
               <small id="language-help">Loading local language choices.</small>
+            </label>
+            <label id="source-language-field" class="popup-field" hidden
+              >Book language
+              <select id="source-language" name="source-language">
+                <option value="">Use the EPUB language</option>
+              </select>
             </label>
             <label class="popup-field"
               >Display style
@@ -96,14 +103,14 @@
               <input
                 id="known-words"
                 name="known-words"
+                aria-describedby="known-words-help"
                 type="text"
                 autocomplete="off"
-                placeholder="for example, eddy, luminous"
               />
-              <small>Separate words with commas.</small>
+              <small id="known-words-help">Separate words with commas.</small>
             </label>
           </fieldset>
-          <details class="reader-advanced">
+          <details id="advanced-options" class="reader-advanced">
             <summary class="popup-section-label">Advanced hints</summary>
             <fieldset id="advanced-settings" aria-label="Advanced hints">
               <label class="popup-field">

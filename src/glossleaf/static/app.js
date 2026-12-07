@@ -1,9 +1,9 @@
 export const DENSITIES = new Set(["unlimited", "sparse", "standard", "dense"]);
 export const PLACEMENTS = new Set(["above", "beside"]);
 export const READING_LEVELS = new Set(["A1", "A2", "B1", "B2", "C1", "C2"]);
-export const HINT_TYPES = new Set(["define", "translate"]);
+export const HINT_TYPES = new Set(["define", "translate", "pronunciation"]);
 
-/** @typedef {{density: string, max_hints?: number, placement: string, known_words: string[], schema_version?: number, reading_level?: string, hint_type?: string, language?: string, advanced?: {enabled: boolean, provider: string, model?: string, colloquialisms: boolean}}} Settings */
+/** @typedef {{density: string, max_hints?: number, placement: string, known_words: string[], schema_version?: number, reading_level?: string, hint_type?: string, language?: string, source_language?: string, advanced?: {enabled: boolean, provider: string, model?: string, colloquialisms: boolean}}} Settings */
 /** @typedef {{text: string, hint?: string}} PreviewPart */
 
 /**
@@ -57,6 +57,18 @@ export function settingsFrom(form) {
       ),
     ],
   };
+  if (hintType === "pronunciation") {
+    const sourceLanguage = form.get("source-language") ?? "";
+    if (typeof sourceLanguage !== "string") {
+      throw new Error("Choose a supported book language.");
+    }
+    return {
+      ...settings,
+      schema_version: 2,
+      hint_type: hintType,
+      ...(sourceLanguage ? { source_language: sourceLanguage } : {}),
+    };
+  }
   if (!readingLevel && hintType === "define" && language === "en" && !advancedEnabled) {
     return settings;
   }

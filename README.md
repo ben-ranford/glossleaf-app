@@ -1,6 +1,6 @@
 # Glossleaf
 
-Glossleaf adds short definitions or translations to a copy of a DRM-free English EPUB. Hints appear above the word by default. Choose beside placement to put the gloss in parentheses. The default dictionary runs offline. For model-generated hints, configure a local or cloud provider.
+Glossleaf adds vocabulary hints to English EPUBs and pronunciation hints to Mandarin and Korean EPUBs. It saves the hints in a separate copy of your DRM-free book. Hints appear above the word by default. Choose beside placement to put the gloss in parentheses. The default dictionary runs offline. For model-generated hints, configure a local or cloud provider.
 
 ## Install
 
@@ -87,7 +87,7 @@ Use Python 3.11 and put the `epubcheck` executable on your PATH. Check it with `
 
 ## Use the local web interface
 
-Run `glossleaf-web` and open the address it prints. Choose **Try the Glossleaf sample** or select a DRM-free English EPUB. The preview uses the local dictionary by default. Compare the passage and select **Generate and download EPUB**. Save the validated copy under a new name.
+Run `glossleaf-web` and open the address it prints. Choose **Try the Glossleaf sample** or select a DRM-free EPUB. The preview uses the local dictionary by default. Compare the passage and select **Generate and download EPUB**. Save the validated copy under a new name.
 
 The preview uses the same word selections as the download. Line breaks and spacing depend on your reading software. See [running the web interface](docs/web.md) for local network access and temporary file limits.
 
@@ -106,13 +106,21 @@ your existing profile file with `--profile`.
 
 Leave out `--profile` for above-word hints. Use `profiles/reader-beside.toml` for inline hints. Set `known_words` in a copy of either profile. Use `profiles/reader-level-a1.toml` as a schema 2 example. It adds a `reading_level` from A1 to C2 while keeping level and placement separate. Levelled profiles use the CEFR-J A1–B2 and Octanove C1–C2 word lists, plus Glossleaf’s context-specific words and phrases. A B1 profile considers B2, C1 and C2 vocabulary. See [vocabulary data](docs/data.md).
 
-Choose **Define** for a plain-English explanation or **Translate** for a short equivalent in another language. For example, this command adds Spanish hints to words and expressions above an A2 reading level.
+Save the hint type and target language in a profile like [reader-spanish.toml](profiles/reader-spanish.toml). Define keeps the saved target language for your next translation. Glossleaf annotates qualifying words throughout the book. Use `--placement beside` to put hints after words. Simplified Chinese has an extended offline dictionary. Other languages have local hints for the original vocabulary and can use an explicitly selected provider for additional graded words. The CLI skips unavailable translations.
+
+## Read in another language
+
+If you’re learning Mandarin, choose **Pronunciation** to see tone-marked pinyin above the characters. For example, 银行 reads *yín háng*. For a Korean book, the same mode shows Hangul in Latin letters. Glossleaf reads the language from the EPUB. If the book is labelled incorrectly, add `--source-language zh` or `--source-language ko`.
+
+```sh
+glossleaf annotate mandarin.epub --output mandarin.pinyin.epub --hint-type pronunciation
+```
+
+If you’re learning English, choose **Define** for a short explanation in English or **Translate** for a hint in your own language. This example adds Spanish hints to English vocabulary above A2.
 
 ```sh
 glossleaf annotate book.epub --output book.es.epub --level A2 --hint-type translate --language es
 ```
-
-Save these choices in a profile like [reader-spanish.toml](profiles/reader-spanish.toml). Define keeps the saved target language for your next translation. Glossleaf annotates qualifying words throughout the book. Use `--placement beside` to put hints after words. Simplified Chinese has an extended offline dictionary. Other languages have local hints for the original vocabulary and can use an explicitly selected provider for additional graded words. The CLI skips unavailable translations.
 
 ## Annotate a folder
 
@@ -243,7 +251,7 @@ Choose a separate output path. An existing file requires `--overwrite`. Glosslea
 
 ## Supported input
 
-Glossleaf reads English, reflowable EPUB 2 and EPUB 3 books with an XHTML reading order. It writes annotated EPUB 2 books as EPUB 3 so readers can display ruby above the words. It preserves the original book, its reading order and embedded fonts, including fonts that use standard EPUB font obfuscation.
+Glossleaf reads reflowable EPUB 2 and EPUB 3 books with an XHTML reading order. Definitions and translations use English source text. Pronunciation supports Mandarin Chinese and Korean. It writes annotated EPUB 2 books as EPUB 3 so readers can display ruby above the words. It preserves the original book, its reading order and embedded fonts, including fonts that use standard EPUB font obfuscation.
 
 Fixed-layout books, scripted chapters and books with encrypted content are unsupported. Chapters may use a bare HTML doctype. External DTD declarations and custom XML entities are unsupported. Glossleaf skips headings, navigation, links, notes and existing ruby. It refuses a book that it has already annotated.
 

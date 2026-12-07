@@ -32,6 +32,10 @@ async function load(
               { tag: "en", autonym: "English", direction: "ltr", offline: true },
               { tag: "ar", autonym: "العربية", direction: "rtl", offline: true },
             ],
+            pronunciation_languages: [
+              { tag: "zh", label: "Mandarin Chinese (pinyin)" },
+              { tag: "ko", label: "Korean (romanization)" },
+            ],
           }),
       );
     }
@@ -274,6 +278,81 @@ describe("reader page", () => {
     expect(document.querySelector("#language-help").textContent).toContain(
       "Define uses English",
     );
+  });
+
+  it("previews and exports pronunciation with the language and placement selected", async () => {
+    const pronunciation = {
+      before: "我学中文。",
+      after: [{ text: "我学" }, { text: "中文", hint: "zhōng wén" }, { text: "。" }],
+      count: 1,
+      source_language: "zh",
+      language: "zh-Latn-pinyin",
+    };
+    await load([
+      response({ id: "book" }, 201),
+      response({ ...pronunciation, revision: "auto" }),
+      response({ ...pronunciation, revision: "mandarin" }),
+      response({ ...pronunciation, revision: "beside" }),
+      response(new Blob(["epub"])),
+    ]);
+    await settle();
+    const hintType = document.querySelector("#hint-type");
+    const level = document.querySelector("#reading-level");
+    const consent = document.querySelector("#advanced-enabled");
+    level.value = "B2";
+    consent.checked = true;
+    hintType.value = "pronunciation";
+    hintType.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(level.value).toBe("B2");
+    expect(consent.checked).toBe(false);
+    expect(document.getElementById("reading-level-field").hidden).toBe(true);
+    expect(document.getElementById("language-field").hidden).toBe(true);
+    expect(document.getElementById("source-language-field").hidden).toBe(false);
+    expect(document.getElementById("advanced-options").hidden).toBe(true);
+
+    const book = document.querySelector("#book");
+    Object.defineProperty(book, "files", {
+      value: [new File(["epub"], "Mandarin.epub", { type: "application/epub+zip" })],
+    });
+    book.dispatchEvent(new Event("change"));
+    await settle();
+    const source = document.getElementById("source-language");
+    expect(Array.from(source.options, (option) => option.value)).toEqual([
+      "",
+      "zh",
+      "ko",
+    ]);
+    expect(JSON.parse(fetch.mock.calls.at(-1)[1].body)).toEqual({
+      schema_version: 2,
+      hint_type: "pronunciation",
+      placement: "above",
+      density: "unlimited",
+      known_words: [],
+    });
+    expect(document.querySelector("#before").lang).toBe("zh");
+    expect(document.querySelector("#after").lang).toBe("zh");
+    expect(document.querySelector("rt").lang).toBe("zh-Latn-pinyin");
+    expect(document.querySelector("ruby").textContent).toBe("中文zhōng wén");
+
+    source.value = "zh";
+    source.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(JSON.parse(fetch.mock.calls.at(-1)[1].body).source_language).toBe("zh");
+
+    const placement = document.getElementById("placement");
+    placement.value = "beside";
+    placement.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    const hint = document.querySelector("#after .glossleaf-hint");
+    expect(hint.textContent).toBe(" (zhōng wén)");
+    expect(hint.lang).toBe("zh-Latn-pinyin");
+    expect(document.getElementById("export").hidden).toBe(false);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    document.getElementById("export").click();
+    await settle();
+    expect(JSON.parse(fetch.mock.calls.at(-1)[1].body)).toEqual({ revision: "beside" });
+    expect(fetch.mock.calls.some(([url]) => url.endsWith("/advanced"))).toBe(false);
   });
 
   it("keeps Advanced resolution behind a separate consented action", async () => {
@@ -771,7 +850,7 @@ describe("reader page", () => {
         }),
       ],
       () => {},
-      response({ locales: [] }),
+      response({ locales: [], pronunciation_languages: [] }),
     );
     await settle();
     document.querySelector("#hint-type").value = "translate";

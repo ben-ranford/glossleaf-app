@@ -205,7 +205,7 @@ def test_cumulative_limits_known_words_and_formatting_boundaries(
 ) -> None:
     path = publication(
         tmp_path / "limits.epub",
-        "<body><p>銀行的。</p><p>銀<em>\ufe00</em>行，音乐。</p><p>銀行。</p></body>",
+        "<body><p>銀行的。</p><p>銀<em>\ufe00</em>行，音乐。</p><p>銀行。</p><p>北京。</p></body>",
     )
     book = Book.read(path, pronunciation=True)
     plan = plan_book(

@@ -141,6 +141,27 @@ describe("reader interface helpers", () => {
     }
   });
 
+  it("keeps pronunciation settings independent of English reading settings", () => {
+    const form = new FormData();
+    form.set("placement", "beside");
+    form.set("known-words", "谢谢");
+    form.set("hint-type", "pronunciation");
+    form.set("reading-level", "B2");
+    form.set("language", "ar");
+    form.set("advanced-enabled", "true");
+    form.set("source-language", "zh");
+    expect(settingsFrom(form)).toEqual({
+      schema_version: 2,
+      hint_type: "pronunciation",
+      source_language: "zh",
+      placement: "beside",
+      density: "unlimited",
+      known_words: ["谢谢"],
+    });
+    form.set("source-language", new File(["zh"], "language.txt"));
+    expect(() => settingsFrom(form)).toThrow("Choose a supported book language.");
+  });
+
   it("formats safe UI values", () => {
     expect(
       annotatedText([{ text: "A" }, { text: " swirl", hint: "round water motion" }]),
