@@ -1,8 +1,9 @@
 import { describeError, revisionMatches, settingsFrom } from "./app.js";
 
 /** @typedef {{text: string, hint?: string}} PreviewPart */
-/** @typedef {{before: string, after: PreviewPart[], count: number, revision: string, message?: string, advanced?: {omission_reasons?: Record<string, number>}}} Preview */
+/** @typedef {{before: string, after: PreviewPart[], count: number, revision: string, message?: string, source_language?: string, language?: string, advanced?: {omission_reasons?: Record<string, number>}}} Preview */
 /** @typedef {{tag: string, autonym: string, direction: "ltr" | "rtl", offline: boolean}} Locale */
+/** @typedef {{tag: string, label: string}} SourceLanguage */
 /** @typedef {{id: string, label: string, configured: boolean}} Provider */
 /** @typedef {() => Promise<void>} Retry */
 /** @typedef {{book: string | null, preview: Preview | null, revision: string | null, retry: Retry | null, busy: boolean, locales: Locale[], providers: Provider[], advancedResolved: boolean, activeProvider: string, lmstudioRequest: number, lmstudioRefreshPending: boolean}} ReaderState */
@@ -170,7 +171,15 @@ function selectedLocale() {
   return state.locales.find((locale) => locale.tag === select("language").value);
 }
 
+function pronunciationMode() {
+  return select("hint-type").value === "pronunciation";
+}
+
 function updateLanguageControl() {
+  const pronunciation = pronunciationMode();
+  $("reading-level-field").hidden = pronunciation;
+  $("language-field").hidden = pronunciation;
+  $("source-language-field").hidden = !pronunciation;
   const translating = select("hint-type").value === "translate";
   const locale = selectedLocale();
   $("language-help").textContent = translating
@@ -187,8 +196,13 @@ function selectedProviderIsConfigured() {
 }
 
 function updateAdvancedControls() {
-  const available = selectedProviderIsConfigured();
+  const pronunciation = pronunciationMode();
+  $("advanced-options").hidden = pronunciation;
+  const available = !pronunciation && selectedProviderIsConfigured();
   const consent = input("advanced-enabled");
+  if (pronunciation) {
+    consent.checked = false;
+  }
   consent.disabled = state.busy || !available;
   const enabled = consent.checked;
   const local = select("advanced-provider").value === "lmstudio";
@@ -339,14 +353,30 @@ function showLocales(locales) {
   updateLanguageControl();
 }
 
+/** @param {SourceLanguage[]} languages */
+function showSourceLanguages(languages) {
+  const source = select("source-language");
+  for (const language of languages) {
+    const option = document.createElement("option");
+    option.value = language.tag;
+    option.textContent = language.label;
+    source.append(option);
+  }
+}
+
 async function loadLocales() {
   try {
     const response = await request("/api/locales", { method: "GET" });
     const result = await response.json();
-    if (!result || !Array.isArray(result.locales)) {
+    if (
+      !result ||
+      !Array.isArray(result.locales) ||
+      !Array.isArray(result.pronunciation_languages)
+    ) {
       throw new Error("The local language catalogue could not be read.");
     }
     showLocales(result.locales);
+    showSourceLanguages(result.pronunciation_languages);
   } catch (error) {
     $("language-help").textContent = errorMessage(error);
   }
@@ -373,12 +403,15 @@ function showPreview(preview) {
     updateAdvancedControls();
     return;
   }
-  $("before").textContent = preview.before;
+  const before = $("before");
+  before.textContent = preview.before;
   const after = $("after");
+  before.lang = after.lang = preview.source_language ?? "en";
+  const hintType = select("hint-type").value;
   const locale =
-    select("hint-type").value === "define"
-      ? { tag: "en", direction: "ltr" }
-      : selectedLocale();
+    hintType === "translate"
+      ? selectedLocale()
+      : { tag: preview.language ?? "en", direction: "ltr" };
   after.replaceChildren();
   for (const part of preview.after) {
     if (part.hint && select("placement").value === "above") {
@@ -432,6 +465,7 @@ async function preview() {
         ["reading-level", select("reading-level").value],
         ["hint-type", select("hint-type").value],
         ["language", select("language").value],
+        ["source-language", select("source-language").value],
         ["advanced-enabled", String(input("advanced-enabled").checked)],
         ["advanced-provider", select("advanced-provider").value],
         ["advanced-model", select("advanced-model").value],
@@ -644,6 +678,7 @@ $("settings").addEventListener("change", async () => {
     }
   }
   if (
+    !pronunciationMode() &&
     select("reading-level").value === "" &&
     (select("hint-type").value !== "define" ||
       select("language").value !== "en" ||

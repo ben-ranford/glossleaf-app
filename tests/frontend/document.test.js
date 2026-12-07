@@ -14,6 +14,8 @@ describe("shipped document", () => {
       "max-hints",
       "placement",
       "known-words",
+      "source-language",
+      "source-language-field",
       "comparison",
       "before",
       "after",
@@ -64,6 +66,7 @@ describe("shipped document", () => {
       ["button", "popup-button"],
       ["label", "popup-field"],
       ["section", "reader-comparison"],
+      ["details", "reader-advanced"],
     ]) {
       const element = document.createElement(tag);
       element.className = className;

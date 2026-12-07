@@ -26,6 +26,7 @@ from glossleaf.jobs import Job, JobBusy, JobExpired, JobStore, UploadTooLarge
 from glossleaf.lmstudio import list_models
 from glossleaf.locales import locales
 from glossleaf.preview import compare, sample_bytes
+from glossleaf.pronunciation import PRONUNCIATION_LANGUAGES
 from glossleaf.render import AnnotationPlan, apply_plan, plan_book
 from glossleaf.responses import ProviderError
 from glossleaf.selection import (
@@ -180,7 +181,11 @@ class ReaderRequest(BaseHTTPRequestHandler):
                             "offline": locale.offline,
                         }
                         for locale in locales()
-                    ]
+                    ],
+                    "pronunciation_languages": [
+                        {"tag": tag, "label": language.label}
+                        for tag, language in PRONUNCIATION_LANGUAGES.items()
+                    ],
                 },
             )
             return
@@ -249,7 +254,8 @@ class ReaderRequest(BaseHTTPRequestHandler):
         return profile_from_settings(data)
 
     def _preview(self, job: Job, profile: Profile) -> dict[str, object]:
-        book = Book.read(job.source)
+        pronunciation = profile.hint_type == "pronunciation"
+        book = Book.read(job.source, pronunciation=pronunciation)
         plan = plan_book(book, profile)
         before, after = compare(book, plan) if plan.candidates else ("", [])
         job.plan = plan
@@ -263,9 +269,17 @@ class ReaderRequest(BaseHTTPRequestHandler):
             "count": len(plan.candidates),
             "revision": job.revision,
         }
+        if pronunciation:
+            result.update(
+                source_language=plan.profile.source_language,
+                language=plan.profile.effective_language,
+            )
         if not plan.candidates:
             result["message"] = (
-                "No words qualified for hints. Check the reading level "
+                "No eligible text for pronunciation hints. Check the book language "
+                "and your known words."
+                if pronunciation
+                else "No words qualified for hints. Check the reading level "
                 "and your known words."
             )
         return result
@@ -318,7 +332,10 @@ class ReaderRequest(BaseHTTPRequestHandler):
                 )
             if not job.plan.candidates:
                 raise RequestError(422, "No words qualified for hints.")
-            book = Book.read(job.source)
+            book = Book.read(
+                job.source,
+                pronunciation=job.plan.profile.hint_type == "pronunciation",
+            )
             apply_plan(book, job.plan)
             output = job.directory / "annotated.epub"
             try:
