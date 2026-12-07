@@ -89,6 +89,98 @@ def test_cli_overrides_saved_hint_limits(
     assert "positive integer" in capsys.readouterr().out
 
 
+@pytest.fixture
+def mandarin_source(source: Path, tmp_path: Path) -> Path:
+    path = tmp_path / "mandarin.epub"
+    with ZipFile(source) as original, ZipFile(path, "w") as localized:
+        for info in original.infolist():
+            content = original.read(info)
+            if info.filename == "book.opf":
+                content = content.replace(
+                    b">en</dc:language>", b">zh-Hans</dc:language>"
+                )
+            elif info.filename == "control.xhtml":
+                content = content.replace(b'lang="en"', b'lang="zh-Hans"')
+                content = content.split(b"<body>", 1)[0] + (
+                    "<body><p>你好。</p></body></html>".encode()
+                )
+            localized.writestr(info, content)
+    return path
+
+
+@pytest.mark.parametrize("placement", ["above", "beside"])
+def test_pronunciation_amendment(
+    mandarin_source: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    placement: str,
+) -> None:
+    output = tmp_path / "pronounced.epub"
+    profile = tmp_path / "saved-reader.toml"
+    profile.write_text(
+        'schema_version = 3\nreading_level = "B2"\n'
+        'hint_type = "translate"\nlanguage = "zh-Hans"\n'
+        '[advanced]\nenabled = true\nprovider = "lmstudio"\n'
+    )
+    monkeypatch.setattr(
+        cli, "_choose_model", lambda *_args, **_kwargs: pytest.fail("offline mode")
+    )
+    original = mandarin_source.read_bytes()
+    args = command(
+        mandarin_source,
+        output,
+        "--profile",
+        str(profile),
+        "--hint-type",
+        "pronunciation",
+        "--placement",
+        placement,
+        "--json",
+    )
+    assert cli.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["status"], report["validator"]) == ("completed", "passed")
+    assert report["source_language"] == "zh"
+    assert report["language"] == "zh-Latn-pinyin"
+    assert report["hint_type"] == "pronunciation"
+    assert "reading_level" not in report
+    assert "target_language" not in report
+    with ZipFile(output) as book:
+        chapter = book.read("control.xhtml").decode()
+    assert "nǐ" in chapter and "hǎo" in chapter
+    assert ("<ruby>" if placement == "above" else "glossleaf-hint") in chapter
+
+    assert cli.main([*args, "--reprocess", "--source-language", "cmn"]) == 0
+    amended = json.loads(capsys.readouterr().out)
+    assert amended["status"] == "completed"
+    assert amended["reprocessed"] is True
+    assert amended["matched_previous_hints"] == report["hints"]
+    assert mandarin_source.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--source-language", "zh"], "requires --hint-type pronunciation"),
+        (["--hint-type", "pronunciation", "--level", "B1"], "English vocabulary hints"),
+        (["--hint-type", "pronunciation", "--language", "en"], "Use --source-language"),
+        (["--hint-type", "pronunciation", "--advanced"], "Pronunciation is offline"),
+    ],
+)
+def test_rejects_conflicting_pronunciation_options(
+    source: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    options: list[str],
+    message: str,
+) -> None:
+    output = tmp_path / "out.epub"
+    assert cli.main(command(source, output, *options)) == 1
+    assert message in capsys.readouterr().err
+    assert not output.exists()
+
+
 def test_reports_levelled_profile_data_version(source: Path, tmp_path: Path) -> None:
     output = tmp_path / "levelled.epub"
     profile = tmp_path / "reader.toml"

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Callable, Iterator
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from itertools import accumulate, groupby
@@ -16,8 +17,14 @@ from lxml import etree
 from glossleaf.archive import ArchiveEntry, Book, parse_xhtml, parse_xml
 from glossleaf.epub2_package import promote_package
 from glossleaf.locales import locale_for
+from glossleaf.pronunciation import (
+    PRONUNCIATION_LANGUAGES,
+    matches_pronunciation_language,
+    pronunciation_readings,
+    publication_pronunciation_language,
+)
 from glossleaf.publisher import repair_publisher_defects
-from glossleaf.selection import DATA_VERSION, Hint, Profile, Selector
+from glossleaf.selection import DATA_VERSION, Hint, Profile, Selector, hint_capacity
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
@@ -47,19 +54,32 @@ class TextSlot:
     value: str
 
 
-def _slots(parent: etree._Element) -> Iterator[TextSlot | None]:
-    if parent.text:
+def _declared_language(element: etree._Element) -> str | None:
+    return element.get(XML_LANG) or element.get("lang")
+
+
+def _slots(
+    parent: etree._Element, source_language: str | None, parent_eligible: bool
+) -> Iterator[TextSlot | None]:
+    if parent_eligible and parent.text:
         yield TextSlot(parent, "text", parent.text)
     for child in parent:
         if isinstance(child.tag, str):
             name = etree.QName(child)
-            language = child.get(XML_LANG) or child.get("lang") or "en"
+            language = _declared_language(child)
+            eligible = parent_eligible
+            if language is not None:
+                eligible = (
+                    language.lower().split("-", maxsplit=1)[0] == "en"
+                    if source_language is None
+                    else matches_pronunciation_language(language, source_language)
+                )
             protected = (
                 name.namespace != XHTML[1:-1]
                 or name.localname in EXCLUDED
                 or bool(NOTES.intersection(child.get(EPUB_TYPE, "").split()))
                 or child.get("role") in {"doc-footnote", "doc-endnote", "doc-noteref"}
-                or language.lower().split("-")[0] != "en"
+                or (source_language is None and not eligible)
                 or bool(
                     {"glossleaf-hint", "glossleaf-above"}.intersection(
                         child.get("class", "").split()
@@ -67,14 +87,14 @@ def _slots(parent: etree._Element) -> Iterator[TextSlot | None]:
                 )
                 or "hidden" in child.attrib
             )
-            boundary = protected or name.localname in BLOCKS
+            boundary = protected or not eligible or name.localname in BLOCKS
             if boundary:
                 yield None
             if not protected:
-                yield from _slots(child)
+                yield from _slots(child, source_language, eligible)
             if boundary:
                 yield None
-        if child.tail:
+        if parent_eligible and child.tail:
             yield TextSlot(child, "tail", child.tail)
 
 
@@ -100,7 +120,11 @@ def _apply(slot: TextSlot, hints: list[Hint], profile: Profile) -> list[etree._E
         generated.append(gloss)
         gloss.set("lang", hint.language)
         gloss.set(XML_LANG, hint.language)
-        if hint.language != "en" and locale_for(hint.language).direction == "rtl":
+        if (
+            profile.hint_type != "pronunciation"
+            and hint.language != "en"
+            and locale_for(hint.language).direction == "rtl"
+        ):
             gloss.set("dir", "rtl")
         node.tail = text[end:]
         if slot.field == "text":
@@ -126,22 +150,39 @@ class Candidate:
         return f"{self.chapter}#{self.slot_index}:{self.hint.start}-{self.hint.end}"
 
 
-def _groups(root: etree._Element) -> Iterator[list[TextSlot]]:
+def _groups(
+    root: etree._Element,
+    source_language: str | None = None,
+    *,
+    override_source_language: bool = False,
+) -> Iterator[list[TextSlot]]:
     body = root.find(XHTML + "body")
     if body is None:
         raise ValueError("Missing XHTML body")
-    for element in (root, body):
-        language = element.get(XML_LANG) or element.get("lang") or "en"
-        if language.lower().split("-")[0] != "en":
-            return
-    for eligible, run in groupby(_slots(body), key=lambda slot: slot is not None):
-        if eligible:
+    eligible = True
+    if source_language is None:
+        for element in (root, body):
+            language = _declared_language(element) or "en"
+            if language.lower().split("-", maxsplit=1)[0] != "en":
+                return
+    elif not override_source_language:
+        declared = _declared_language(body) or _declared_language(root)
+        if declared is not None:
+            eligible = matches_pronunciation_language(declared, source_language)
+    for has_slots, run in groupby(
+        _slots(body, source_language, eligible), key=lambda slot: slot is not None
+    ):
+        if has_slots:
             yield [slot for slot in run if slot is not None]
 
 
-def _select(path: str, root: etree._Element, selector: Selector) -> Iterator[Candidate]:
+def _select(
+    path: str,
+    groups: Iterable[list[TextSlot]],
+    selector: Selector | _PronunciationSelector,
+) -> Iterator[Candidate]:
     index = 0
-    for group in _groups(root):
+    for group in groups:
         text = "".join(slot.value for slot in group)
         boundaries = tuple(accumulate(len(slot.value) for slot in group[:-1]))
         hints = iter(selector.choose(text, inline_boundaries=boundaries))
@@ -177,17 +218,81 @@ class AnnotationPlan:
     candidates: tuple[Candidate, ...]
     schema_version: int = 1
     data_version: int = 1
+    override_source_language: bool = False
+
+    def groups(self, root: etree._Element) -> Iterator[list[TextSlot]]:
+        return _groups(
+            root,
+            self.profile.source_language,
+            override_source_language=self.override_source_language,
+        )
+
+
+class _PronunciationSelector:
+    def __init__(self, profile: Profile, language: str) -> None:
+        self.profile = profile
+        self.language = language
+        self.hint_locale = PRONUNCIATION_LANGUAGES[language].hint_locale
+        self.words_seen = 0
+        self.hints_emitted = 0
+
+    def choose(self, text: str, *, inline_boundaries: Sequence[int] = ()) -> list[Hint]:
+        words = list(pronunciation_readings(text, self.language))
+        self.words_seen += len(words)
+        capacity = hint_capacity(self.profile, self.words_seen)
+        hints: list[Hint] = []
+        for word in words:
+            phrase = text[word[0].start : word[-1].end]
+            if phrase in self.profile.known_words:
+                continue
+            for reading in word:
+                if capacity is not None and self.hints_emitted >= capacity:
+                    return hints
+                boundary = bisect_right(inline_boundaries, reading.start)
+                if (
+                    boundary < len(inline_boundaries)
+                    and inline_boundaries[boundary] < reading.end
+                ):
+                    continue
+                source = text[reading.start : reading.end]
+                if source not in self.profile.known_words:
+                    hints.append(
+                        Hint(
+                            reading.start,
+                            reading.end,
+                            source,
+                            source,
+                            reading.text,
+                            self.hint_locale,
+                        )
+                    )
+                    self.hints_emitted += 1
+        return hints
 
 
 def plan_book(book: Book, profile: Profile) -> AnnotationPlan:
-    selector = Selector(profile)
+    selector: Selector | _PronunciationSelector
+    override = profile.source_language is not None
+    if profile.hint_type == "pronunciation":
+        source_language = publication_pronunciation_language(
+            book.languages, profile.source_language
+        )
+        profile = replace(profile, source_language=source_language)
+        selector = _PronunciationSelector(profile, source_language)
+    else:
+        selector = Selector(profile)
+    plan = AnnotationPlan(
+        _revision(book),
+        profile,
+        (),
+        data_version=DATA_VERSION,
+        override_source_language=override,
+    )
     candidates: list[Candidate] = []
     for path in dict.fromkeys(book.chapters):
         root = parse_xhtml(book.entries[path].data, entry_name=path)
-        candidates.extend(_select(path, root, selector))
-    return AnnotationPlan(
-        _revision(book), profile, tuple(candidates), data_version=DATA_VERSION
-    )
+        candidates.extend(_select(path, plan.groups(root), selector))
+    return replace(plan, candidates=tuple(candidates))
 
 
 def validate_plan(book: Book, plan: AnnotationPlan) -> None:
@@ -348,7 +453,7 @@ def apply_plan(book: Book, plan: AnnotationPlan, *, allow_empty: bool = False) -
         entry = book.entries[path]
         root = parse_xhtml(entry.data, entry_name=path)
         original = "".join(root.itertext())
-        slots = [slot for group in _groups(root) for slot in group]
+        slots = [slot for group in plan.groups(root) for slot in group]
         generated = []
         for slot_index, items in groupby(candidates, key=lambda item: item.slot_index):
             generated.extend(

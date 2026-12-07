@@ -94,3 +94,11 @@ python scripts/build_level_glosses.py \
 ```
 
 Add `--check` to compare both generated files with the packaged copies.
+
+## Korean readings
+
+Glossleaf converts modern Hangul to lowercase Latin letters. It accounts for
+regular sound changes within a word, including consonant assimilation in 국민
+(*gungmin*) and the linking consonant in 같이 (*gachi*). Compound boundaries,
+names and irregular readings can require a dictionary or a speaker’s judgment.
+See the [National Institute of Korean Language’s romanization guide](https://www.korean.go.kr/front_eng/roman/roman_01.do).

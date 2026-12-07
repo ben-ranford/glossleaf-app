@@ -74,9 +74,12 @@ class Book:
     entries: dict[str, ArchiveEntry]
     chapters: tuple[str, ...]
     package_path: str
+    languages: tuple[str, ...] = ()
 
     @classmethod
-    def read(cls, path: Path, *, annotated: bool = False) -> Book:
+    def read(
+        cls, path: Path, *, annotated: bool = False, pronunciation: bool = False
+    ) -> Book:
         """Validate and load a reflowable EPUB without extracting it to disk."""
         source = Path(path)
         try:
@@ -91,8 +94,10 @@ class Book:
         _validate_mimetype(entries, infos)
         package_path = _find_package_path(entries)
         _validate_font_obfuscation(entries, package_path)
-        chapters = _find_spine_chapters(entries, package_path, annotated=annotated)
-        return cls(source, entries, chapters, package_path)
+        chapters, languages = _find_spine_chapters(
+            entries, package_path, annotated=annotated, pronunciation=pronunciation
+        )
+        return cls(source, entries, chapters, package_path, languages)
 
 
 def _read_archive(source: Path) -> tuple[dict[str, ArchiveEntry], list[ZipInfo]]:
@@ -375,18 +380,24 @@ def _find_package_path(entries: dict[str, ArchiveEntry]) -> str:
 
 
 def _find_spine_chapters(
-    entries: dict[str, ArchiveEntry], package_path: str, *, annotated: bool = False
-) -> tuple[str, ...]:
+    entries: dict[str, ArchiveEntry],
+    package_path: str,
+    *,
+    annotated: bool,
+    pronunciation: bool,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     package = parse_xml(entries[package_path].data, entry_name=package_path)
     package_name = etree.QName(package)
     if package_name.namespace != OPF_NS or package_name.localname != "package":
         raise EPUBError("EPUB package has an unsupported root element")
     if package.get("version") not in {"2.0", "3.0"}:
         raise EPUBError("EPUB package must use EPUB 2.0 or EPUB 3.0")
-    languages = package.xpath(".//dc:language/text()", namespaces={"dc": DC_NS})
-    if not any(
-        language.strip().lower().split("-", maxsplit=1)[0] == "en"
-        for language in languages
+    languages = tuple(
+        language.strip()
+        for language in package.xpath(".//dc:language/text()", namespaces={"dc": DC_NS})
+    )
+    if not pronunciation and not any(
+        language.lower().split("-", maxsplit=1)[0] == "en" for language in languages
     ):
         raise EPUBError("EPUB must declare English as a publication language")
     layouts = package.xpath(
@@ -438,7 +449,7 @@ def _find_spine_chapters(
         chapters.append(chapter_path)
     if not chapters:
         raise EPUBError("EPUB package has no XHTML spine chapters")
-    return tuple(chapters)
+    return tuple(chapters), languages
 
 
 def _validate_font_obfuscation(

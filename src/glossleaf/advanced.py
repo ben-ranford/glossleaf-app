@@ -9,6 +9,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import cast
 
 from glossleaf.archive import Book, parse_xhtml
 from glossleaf.book_budget import BookBudget, Limits, Price
@@ -21,6 +22,7 @@ from glossleaf.contextual import (
     resolve_passage,
     valid_gloss,
 )
+from glossleaf.contextual import HintType as ContextualHintType
 from glossleaf.expressions import Expression, discover, prefer_phrases
 from glossleaf.foundry import AzureFoundry, FoundryConfig
 from glossleaf.lmstudio import LMStudio, LMStudioConfig
@@ -439,8 +441,9 @@ def _resolve_group(
         for item in candidates
         if item.id not in reusable
     ]
+    # Profile validation keeps pronunciation out of Advanced mode.
     settings = GlossRequest(
-        plan.profile.hint_type,
+        cast(ContextualHintType, plan.profile.hint_type),
         plan.profile.language,
         plan.profile.reading_level or "A1",
         plan.profile.advanced.provider if plan.profile.advanced else "openrouter",
