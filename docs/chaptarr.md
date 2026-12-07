@@ -10,7 +10,7 @@ to a host or the internet.
 
 ## Run with Docker Compose
 
-Use `ghcr.io/ben-ranford/glossleaf:1.0.3` for Linux AMD64 or ARM64. Add the
+Use `ghcr.io/ben-ranford/glossleaf:1.1.0` for Linux AMD64 or ARM64. Add the
 receiver service and the `books-internal` network to your Chaptarr Compose
 project. Set `GLOSSLEAF_CHAPTARR_PASSWORD` to a strong printable ASCII password
 in a private `.env` file or export it in the shell that runs Compose. Keep the
@@ -24,7 +24,7 @@ Mount a separate writable directory for annotated copies. Set `PUID` and
 ```yaml
 services:
   glossleaf-chaptarr:
-    image: ghcr.io/ben-ranford/glossleaf:1.0.3
+    image: ghcr.io/ben-ranford/glossleaf:1.1.0
     user: "${PUID:?Set PUID}:${PGID:?Set PGID}"
     command:
       - glossleaf-chaptarr
@@ -102,7 +102,7 @@ then run the same Compose commands from the Chaptarr project.
 ## Update an existing receiver
 
 Keep your existing library and output mounts, profile, webhook and password.
-Change the Glossleaf image tag to `1.0.3`, then run these commands from
+Change the Glossleaf image tag to `1.1.0`, then run these commands from
 the Chaptarr Compose project.
 
 ```sh
