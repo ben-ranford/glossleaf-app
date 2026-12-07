@@ -229,13 +229,33 @@ def _show_models(as_json: bool) -> int:
 def _profile_from_args(args: argparse.Namespace) -> Profile:
     """Load and apply command-line reader settings without reading a book."""
     profile = load_profile(args.profile) if args.profile else Profile()
-    if args.level or args.hint_type or args.language:
+    if (
+        args.level
+        or args.hint_type
+        or args.language
+        or args.source_language is not None
+    ):
+        hint_type = args.hint_type or profile.hint_type
+        pronunciation = hint_type == "pronunciation"
+        if pronunciation and args.language is not None:
+            raise ValueError("Use --source-language for pronunciation.")
+        if pronunciation and args.level:
+            raise ValueError("--level applies to English vocabulary hints.")
+        if not pronunciation and args.source_language is not None:
+            raise ValueError("--source-language requires --hint-type pronunciation.")
+        source_language = args.source_language
+        if pronunciation and source_language is None:
+            source_language = profile.source_language
         profile = replace(
             profile,
             schema_version=max(2, profile.schema_version),
-            reading_level=args.level or profile.reading_level or "A1",
-            hint_type=args.hint_type or profile.hint_type,
-            language=args.language or profile.language,
+            reading_level=(
+                None if pronunciation else args.level or profile.reading_level or "A1"
+            ),
+            hint_type=hint_type,
+            language="en" if pronunciation else args.language or profile.language,
+            source_language=source_language,
+            advanced=None if pronunciation else profile.advanced,
         )
     if args.density or args.placement or args.max_hints is not None:
         profile = replace(
@@ -252,6 +272,8 @@ def _profile_from_args(args: argparse.Namespace) -> Profile:
         or args.colloquialisms
         or args.model is not None
     ):
+        if profile.hint_type == "pronunciation":
+            raise ValueError("Pronunciation is offline. Remove Advanced options.")
         advanced = profile.advanced or AdvancedSettings()
         provider = args.advanced_provider or advanced.provider
         model = (
@@ -322,7 +344,12 @@ def _annotate(
     try:
         if check_destination:
             _destination(source, output, args.overwrite or args.reprocess)
-        book = Book.read(source)
+        pronunciation = profile.hint_type == "pronunciation"
+        book = (
+            Book.read(source, pronunciation=True)
+            if pronunciation
+            else Book.read(source)
+        )
         plan = plan_book(book, profile)
         count = len(plan.candidates)
         existing = output.lstat() if args.reprocess and output.exists() else None
@@ -341,9 +368,15 @@ def _annotate(
         report.update(
             hints=count,
             placement=profile.placement,
-            language=profile.effective_language,
+            language=plan.profile.effective_language,
         )
-        if profile.schema_version >= 2:
+        if pronunciation:
+            report.update(
+                hint_type=profile.hint_type,
+                source_language=plan.profile.source_language,
+                density=profile.density,
+            )
+        elif profile.schema_version >= 2:
             report.update(
                 hint_type=profile.hint_type,
                 target_language=profile.language,
@@ -589,7 +622,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     models.add_argument("--json", action="store_true")
     annotate = commands.add_parser(
-        "annotate", help="Add vocabulary hints to a copy of an English EPUB."
+        "annotate", help="Add vocabulary or pronunciation hints to a copy of an EPUB."
     )
     annotate.add_argument("input", type=Path, nargs="?")
     annotate.add_argument(
@@ -604,10 +637,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     annotate.add_argument(
         "--hint-type",
-        choices=("define", "translate"),
-        help="English definition or target-language equivalent",
+        choices=("define", "translate", "pronunciation"),
+        help="English definition, translation, or romanized pronunciation",
     )
     annotate.add_argument("--language", help="Target language tag for translations")
+    annotate.add_argument(
+        "--source-language",
+        help="Pronunciation source language (zh or ko). Defaults to EPUB metadata.",
+    )
     annotate.add_argument(
         "--density",
         choices=("unlimited", "sparse", "standard", "dense"),

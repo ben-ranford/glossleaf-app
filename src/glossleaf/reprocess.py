@@ -19,7 +19,6 @@ from glossleaf.render import (
     XML_LANG,
     AnnotationPlan,
     Candidate,
-    _groups,
     apply_plan,
     validate_plan,
 )
@@ -133,7 +132,7 @@ def _chapter_hints(
     source: etree._Element,
     previous: etree._Element,
     candidates: list[Candidate],
-    language: str,
+    plan: AnnotationPlan,
     chapter: str,
 ) -> dict[str, str]:
     before, after = _layout(source), _layout(previous)
@@ -151,8 +150,12 @@ def _chapter_hints(
     if any(native.values()):
         raise ValueError(f"The previous edition changed an original hint in {chapter}.")
 
-    slots = [slot for group in _groups(source) for slot in group]
-    valid_script = script_validator(language)
+    slots = [slot for group in plan.groups(source) for slot in group]
+    profile = plan.profile
+    language = profile.effective_language
+    valid_script = (
+        None if profile.hint_type == "pronunciation" else script_validator(language)
+    )
     retained = {}
     for candidate in candidates:
         if not 0 <= candidate.slot_index < len(slots):
@@ -173,7 +176,11 @@ def _chapter_hints(
         matching = other.get((offset + hint.start, offset + hint.end), ())
         if len(matching) == 1:
             old = matching[0]
-            if old.language == language and valid_gloss(old.gloss, valid_script):
+            if old.language == language and (
+                old.gloss == hint.text
+                if valid_script is None
+                else valid_gloss(old.gloss, valid_script)
+            ):
                 retained[candidate.id] = old.gloss
     return retained
 
@@ -183,7 +190,11 @@ def prior_hints(
 ) -> dict[str, str]:
     """Read validated prior glosses for exact source spans in an annotation plan."""
     validate_plan(original, plan)
-    previous = Book.read(previous_path, annotated=True)
+    previous = Book.read(
+        previous_path,
+        annotated=True,
+        pronunciation=plan.profile.hint_type == "pronunciation",
+    )
     # Run the normal EPUB 2 and publisher repairs on a copy so intentional
     # packaging changes are accounted for before comparing editions.
     expected = replace(original, entries=dict(original.entries))
@@ -216,7 +227,7 @@ def prior_hints(
                 parse_xhtml(entry.data, entry_name=chapter),
                 parse_xhtml(existing, entry_name=chapter),
                 by_chapter.get(chapter, []),
-                plan.profile.effective_language,
+                plan,
                 chapter,
             )
         )

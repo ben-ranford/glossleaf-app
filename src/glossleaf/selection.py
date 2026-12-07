@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from glossleaf.locales import TranslationUnavailable, locale_for, lookup_translation
+from glossleaf.pronunciation import PRONUNCIATION_LANGUAGES, pronunciation_language
 from glossleaf.vocabulary import LEVELS, vocabulary
 
-HintType = Literal["define", "translate"]
+HintType = Literal["define", "translate", "pronunciation"]
 Provider = Literal[
     "openrouter", "foundry", "lmstudio", "openai", "azureopenai", "anthropic", "ollama"
 ]
@@ -47,6 +48,7 @@ _ALLOWED_PROFILE_KEYS: Final = {
     "known_words",
     "reading_level",
     "hint_type",
+    "source_language",
     "advanced",
 }
 _PROFILE_SCHEMA_VERSION: Final = 3
@@ -72,9 +74,12 @@ class Profile:
     hint_type: HintType = "define"
     advanced: AdvancedSettings | None = None
     max_hints: int | None = None
+    source_language: str | None = None
 
     @property
     def effective_language(self) -> str:
+        if self.hint_type == "pronunciation" and self.source_language is not None:
+            return PRONUNCIATION_LANGUAGES[self.source_language].hint_locale
         return self.language if self.hint_type == "translate" else "en"
 
     def __post_init__(self) -> None:
@@ -91,10 +96,32 @@ class Profile:
             raise ValueError("language must be a canonical language tag")
         if self.schema_version in {2, 3}:
             locale_for(self.language)
-        if self.hint_type not in ("define", "translate"):
-            raise ValueError("hint_type must be 'define' or 'translate'")
-        if self.schema_version == 1 and self.hint_type != "define":
+        if self.hint_type not in ("define", "translate", "pronunciation"):
+            raise ValueError(
+                "hint_type must be 'define', 'translate', or 'pronunciation'"
+            )
+        if self.schema_version == 1 and self.hint_type == "translate":
             raise ValueError("translation requires schema_version = 2")
+        if self.hint_type == "pronunciation":
+            if self.schema_version == 1:
+                raise ValueError("pronunciation requires schema_version = 2")
+            if self.reading_level is not None or self.language != "en":
+                raise ValueError(
+                    "Pronunciation uses the source language without an English level "
+                    "or translation target."
+                )
+            if self.advanced is not None:
+                raise ValueError("Pronunciation is offline. Remove Advanced settings.")
+            if self.source_language is not None:
+                if not isinstance(self.source_language, str):
+                    raise ValueError("source_language must be a language tag")
+                object.__setattr__(
+                    self,
+                    "source_language",
+                    pronunciation_language(self.source_language),
+                )
+        elif self.source_language is not None:
+            raise ValueError("source_language requires pronunciation mode")
         if not isinstance(self.placement, str) or self.placement not in {
             "above",
             "beside",
@@ -117,7 +144,10 @@ class Profile:
         if self.schema_version == _LEGACY_PROFILE_SCHEMA_VERSION:
             if self.reading_level is not None:
                 raise ValueError("reading_level requires schema_version = 2")
-        elif self.reading_level not in _READING_LEVELS:
+        elif (
+            self.hint_type != "pronunciation"
+            and self.reading_level not in _READING_LEVELS
+        ):
             raise ValueError("reading_level must be A1, A2, B1, B2, C1, or C2")
         if self.schema_version < 3 and self.advanced is not None:
             raise ValueError("advanced settings require schema_version = 3")
@@ -275,6 +305,7 @@ def profile_from_settings(data: Mapping[str, Any]) -> Profile:
         hint_type=data.get("hint_type", "define"),
         advanced=advanced,
         max_hints=data.get("max_hints"),
+        source_language=data.get("source_language"),
     )
 
 

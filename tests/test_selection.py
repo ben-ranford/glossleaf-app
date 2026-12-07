@@ -444,6 +444,53 @@ def test_rejects_invalid_direct_profiles(kwargs: dict[str, object]) -> None:
         Profile(**kwargs)  # type: ignore[arg-type]
 
 
+def test_pronunciation_profile_has_optional_source_language(tmp_path: Path) -> None:
+    profile_path = tmp_path / "reader.toml"
+    profile_path.write_text('schema_version = 2\nhint_type = "pronunciation"\n')
+    auto = load_profile(profile_path)
+    assert auto.source_language is None
+    assert auto.effective_language == "en"
+    profile_path.write_text(
+        'schema_version = 2\nhint_type = "pronunciation"\nsource_language = "zh-Hant"\n'
+    )
+    mandarin = load_profile(profile_path)
+    assert mandarin.source_language == "zh"
+    assert mandarin.effective_language == "zh-Latn-pinyin"
+    korean = profile_from_settings(
+        {"schema_version": 2, "hint_type": "pronunciation", "source_language": "ko-KR"}
+    )
+    assert korean.source_language == "ko"
+    assert korean.effective_language == "ko-Latn"
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"hint_type": "phonetic"}, "hint_type must be"),
+        ({"hint_type": "translate"}, "translation requires schema_version = 2"),
+        ({"hint_type": "pronunciation"}, "pronunciation requires schema_version = 2"),
+        (
+            {"schema_version": 2, "hint_type": "pronunciation", "language": "zh-Hans"},
+            "translation target",
+        ),
+        (
+            {"schema_version": 3, "hint_type": "pronunciation", "advanced": {}},
+            "Pronunciation is offline",
+        ),
+        (
+            {"schema_version": 2, "hint_type": "pronunciation", "source_language": 1},
+            "source_language must be a language tag",
+        ),
+        ({"source_language": "zh"}, "source_language requires pronunciation"),
+    ],
+)
+def test_rejects_invalid_pronunciation_settings(
+    settings: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        profile_from_settings(settings)
+
+
 def test_starter_lexicon_is_published_and_substantial() -> None:
     lexicon_path = Path(__file__).parents[1] / "src/glossleaf/data/lexicon-v1.json"
     entries = json.loads(lexicon_path.read_text(encoding="utf-8"))

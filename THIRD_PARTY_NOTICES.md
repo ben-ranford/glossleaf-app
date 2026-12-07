@@ -109,3 +109,30 @@ Wordnet as distributed in Open Multilingual Wordnet 1.4. Copyright 2013, 2014
 Francis Bond and Shan Wang. See the [included license](src/glossleaf/data/COW-LICENSE.txt)
 and Shan Wang and Francis Bond, *Building the Chinese Open Wordnet (COW):
 Starting from Core Synsets* (2013).
+
+## Mandarin pronunciation data
+
+`src/glossleaf/data/pinyin-unihan.tsv.gz` adapts the Unicode 17.0.0
+[Unihan database](https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip).
+Glossleaf extracts the first `kMandarin` reading for each character from
+`Unihan_Readings.txt` and stores the readings as UTF-8 TSV. Copyright
+© 1991–2026 Unicode, Inc. The Unicode License v3 is included in
+`src/glossleaf/data/UNICODE-LICENSE.txt`.
+
+`src/glossleaf/data/pinyin-cedict.tsv.gz` adapts
+[CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) from
+the CC-CEDICT contributors, published by MDBG on 2026-12-06 at 07:40:29 UTC.
+CC-CEDICT builds on CEDICT, Copyright © 1997, 1998 Paul Andrew Denisowski.
+Glossleaf extracts the readings for entries with one Pinyin syllable per Han
+character, keeps both traditional and simplified forms, converts tone numbers
+to diacritics, deduplicates headwords, and drops definitions and other fields.
+The adapted phrase table is available under
+[Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/).
+
+Run `uv run python scripts/build_pronunciation_data.py Unihan.zip cedict.gz` from
+the repository root to regenerate the tables with the upstream archives. The
+SHA-256 values for the inputs used here are
+`f7a48b2b545acfaa77b2d607ae28747404ce02baefee16396c5d2d7a8ef34b5e` for
+`Unihan.zip` and
+`464fc64fbd78ce9f8b0278451ff009530f64a88a9171f533921c5f48473dd77b` for
+`cedict.gz`. MDBG updates the download when it publishes a new snapshot.

@@ -9,7 +9,7 @@ from typing import Final
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 from glossleaf.archive import Book, parse_xhtml
-from glossleaf.render import AnnotationPlan, Candidate, TextSlot, _groups, validate_plan
+from glossleaf.render import AnnotationPlan, Candidate, TextSlot, validate_plan
 
 _MAXIMUM_PASSAGE_CHARACTERS: Final = 900
 _SAMPLE_TITLE: Final = "The Marsh Path"
@@ -69,16 +69,18 @@ def compare(
     return excerpt.text, _segments(excerpt, selected)
 
 
-def _chapter_groups(book: Book, chapter: str) -> list[list[TextSlot]]:
+def _chapter_groups(
+    book: Book, chapter: str, plan: AnnotationPlan
+) -> list[list[TextSlot]]:
     root = parse_xhtml(book.entries[chapter].data, entry_name=chapter)
-    return [group for group in _groups(root)]
+    return list(plan.groups(root))
 
 
 def _passage_candidates(
     book: Book, plan: AnnotationPlan, target: Candidate
 ) -> tuple[str, list[_PreviewHint]]:
     slot_number = 0
-    for group in _chapter_groups(book, target.chapter):
+    for group in _chapter_groups(book, target.chapter, plan):
         next_slot_number = slot_number + len(group)
         if slot_number <= target.slot_index < next_slot_number:
             source = "".join(slot.value for slot in group)
