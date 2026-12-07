@@ -89,6 +89,109 @@ async function offlineExport(viewport, name) {
   );
 }
 
+function assertLayoutPair(boxes, stacked, clientWidth, label) {
+  const tolerance = 1;
+  const measured = `${label}: ${JSON.stringify(boxes)}`;
+  for (const box of boxes) {
+    assert(
+      box &&
+        box.width >= 120 &&
+        box.height > 0 &&
+        box.left >= -tolerance &&
+        box.right <= clientWidth + tolerance,
+      `${measured} must be usable within the ${clientWidth}px page`,
+    );
+  }
+  const [first, second] = boxes;
+  if (stacked) {
+    assert(
+      Math.abs(second.left - first.left) <= tolerance &&
+        Math.abs(second.right - first.right) <= tolerance &&
+        second.top >= first.bottom - tolerance,
+      `${measured} must stack in reading order`,
+    );
+  } else {
+    assert(
+      Math.abs(second.top - first.top) <= tolerance &&
+        second.left >= first.right - tolerance,
+      `${measured} must sit side by side in reading order`,
+    );
+  }
+}
+
+async function checkResponsiveLayout() {
+  const original = page.viewportSize();
+  assert(original);
+  await expectVisible(page, "#comparison");
+  const cases = [
+    { width: 480, stackFields: true, stackReader: true },
+    { width: 481, stackFields: false, stackReader: true },
+    { width: 800, stackFields: false, stackReader: true },
+    { width: 801, stackFields: false, stackReader: false },
+  ];
+  try {
+    for (const expected of cases) {
+      const { width, stackFields, stackReader } = expected;
+      await page.setViewportSize({ width, height: original.height });
+      const layout = await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+        function measure(selector) {
+          const box = document.querySelector(selector)?.getBoundingClientRect();
+          if (!box) {
+            return null;
+          }
+          const { left, right, top, bottom, width, height } = box;
+          return { left, right, top, bottom, width, height };
+        }
+        const { clientWidth, scrollWidth } = document.documentElement;
+        return {
+          width: innerWidth,
+          stackFields: matchMedia("(max-width: 480px)").matches,
+          stackReader: matchMedia("(max-width: 800px)").matches,
+          clientWidth,
+          scrollWidth,
+          fields: ["label:has(> #density)", "label:has(> #reading-level)"].map(
+            measure,
+          ),
+          reader: [".reader-source", ".reader-settings"].map(measure),
+          comparison: ["article:has(> #before)", "article:has(> #after)"].map(
+            measure,
+          ),
+        };
+      });
+      const label = `${engine} at ${width}px`;
+      assert.deepEqual(
+        {
+          width: layout.width,
+          stackFields: layout.stackFields,
+          stackReader: layout.stackReader,
+        },
+        expected,
+        `${label} media queries`,
+      );
+      assert.equal(
+        layout.scrollWidth,
+        layout.clientWidth,
+        `${label} horizontal overflow`,
+      );
+      const pairs = [
+        ["settings fields", layout.fields, stackFields],
+        ["reader panels", layout.reader, stackReader],
+        ["comparison", layout.comparison, stackReader],
+      ];
+      for (const [name, boxes, stacked] of pairs) {
+        assertLayoutPair(boxes, stacked, layout.clientWidth, `${label} ${name}`);
+      }
+      console.log(`${label} layout passed`);
+    }
+  } finally {
+    await page.setViewportSize(original);
+  }
+}
+
 async function recoverSettingsPreview() {
   let failRefresh;
   const pending = new Promise((resolve) => {
@@ -171,6 +274,7 @@ async function run() {
   if (mode === "--sample-only") {
     return;
   }
+  await checkResponsiveLayout();
   await recoverSettingsPreview();
 
   // Leave the sample request pending while keyboard navigation moves elsewhere.
